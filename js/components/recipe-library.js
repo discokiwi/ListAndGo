@@ -9,7 +9,7 @@
  * @module
  */
 import { escapeHtml } from '../utils/dom-utils.js';
-import { getRecipeCategoryName } from '../store/recipe-categories.store.js';
+import { getRecipeCategoryName } from '../store.js';
 
 /**
  * Recipe Library Web Component.
@@ -186,9 +186,9 @@ export class RecipeLibrary extends HTMLElement {
         getRecipesUnderTime,
         getRecentRecipes,
         enrichRecipesWithIngredients,
-      } = await import('../store/recipes.store.js');
+      } = await import('../store.js');
 
-      /** @type {import('../db.js').Recipe[]} */
+      /** @type {import('../store.js').Recipe[]} */
       let recipes = [];
 
       // Apply filter
@@ -226,7 +226,7 @@ export class RecipeLibrary extends HTMLElement {
 
   /**
    * Render recipe cards into the container.
-   * @param {Array<{recipe: import('../db.js').Recipe, ingredients: import('../db.js').RecipeIngredient[]}>} enriched - Recipes with ingredients.
+   * @param {Array<{recipe: import('../store.js').Recipe, ingredients: import('../store.js').RecipeIngredient[]}>} enriched - Recipes with ingredients.
    * @returns {void}
    */
   _renderCards(enriched) {
@@ -356,7 +356,7 @@ export class RecipeLibrary extends HTMLElement {
   async _handleAddToPlan(btn, _recipeId) {
     // Add to meal plan database
     try {
-      const { addMealPlan } = await import('../store/mealplan.store.js');
+      const { addMealPlan } = await import('../store.js');
       await addMealPlan(_recipeId);
 
       // Dispatch event so the meal planner tab re-renders
@@ -404,7 +404,7 @@ export class RecipeLibrary extends HTMLElement {
     btn.setAttribute('aria-label', newFav ? 'Remove from favourites' : 'Add to favourites');
 
     try {
-      const { updateRecipe } = await import('../store/recipes.store.js');
+      const { updateRecipe } = await import('../store.js');
       await updateRecipe(recipeId, { isFavourite: newFav });
 
       // Dispatch a custom event so other parts of the app can react

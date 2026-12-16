@@ -8,7 +8,7 @@
 
 import { registerOverlay } from '../overlay-manager.js';
 import { STRINGS, t } from '../strings/i18n.js';
-import { login } from '../store/auth.store.js';
+import { login } from '../store.js';
 
 /**
  * Login Sheet Web Component class.

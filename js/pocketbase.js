@@ -2,10 +2,12 @@
 /* global PocketBase -- provided by <script> tag pointing to js/vendor/pocketbase.umd.js */
 /**
  * PocketBase client wrapper for List&GO.
- * Business Logic: Provides a singleton PocketBase client instance and auth
+ * Business Logic: Provides a singleton PocketBase client instance and the auth
  * functions (login, createAccount, logout, isAuthenticated, autoRefresh).
  * The auth token is automatically persisted to localStorage by PB's built-in
- * authStore. In Phase 1, only auth endpoints are used — sync comes in Phase 2.
+ * authStore. Data sync is not here: `js/store.js` borrows this shared client
+ * (via `getClient()`) for the collection and realtime calls, so every request
+ * reuses the same auth token. PocketBase version used: v0.39.5
  * @module
  */
 
@@ -19,13 +21,13 @@ import { config } from './config.js';
 let _client = null;
 
 /**
- * Get or create the singleton PocketBase client instance.
+ * Get or create the singleton PocketBase client instance (internal).
  * Business Logic: A single client is shared across the app to maintain
  * the auth token and avoid re-initialising the SDK. Created lazily so the
  * app boots without needing the server to be available.
- * @returns {import('pocketbase').default}
+ * @returns {import('pocketbase').default} The singleton PocketBase client instance.
  */
-function getClient() {
+function getInternalClient() {
   if (!_client) {
     _client = new PocketBase(config.POCKETBASE_URL);
   }
@@ -33,12 +35,40 @@ function getClient() {
 }
 
 /**
+ * Export the raw PocketBase client for use by external modules
+ * (e.g. the sync engine needs direct REST access to PB collections).
+ * @returns {import('pocketbase').default} The PocketBase client instance.
+ */
+export function getClient() {
+  return getInternalClient();
+}
+
+/**
+ * Get the workspace ID from the currently authenticated user's PocketBase record.
+ * Business Logic: The workspace ID is stored in the user's PocketBase record
+ * under the `workspaceId` field (a custom field added to the built-in `users` 
+ * collection via the PocketBase Admin UI). Falls back to null if not set or 
+ * not authenticated.
+ * @returns {string | null} The workspace UUID from the user's record, or null.
+ */
+export function getCurrentWorkspaceId() {
+  const pb = getClient();
+  const model = pb.authStore.model;
+  if (model && model.workspaceId) {
+    return model.workspaceId;
+  }
+  return null;
+}
+
+/**
  * Log in with email and password.
  * Business Logic: Authenticates against PocketBase. The SDK automatically
  * stores the auth token in localStorage via its built-in authStore.
+ * In v0.39.x, `authWithPassword()` returns `{ token, record }` where `record`
+ * is the deserialised user record with all custom fields (e.g. workspaceId).
  * @param {string} email - User email.
  * @param {string} password - User password.
- * @returns {Promise<import('pocketbase').default['authStore']['record']>} The authenticated user record.
+ * @returns {Promise<object>} The authenticated user record (the `record` property from the auth response).
  * @throws {Error} If authentication fails.
  */
 export async function login(email, password) {
@@ -54,7 +84,7 @@ export async function login(email, password) {
  * @param {string} email - User email.
  * @param {string} password - User password.
  * @param {string} name - Display name.
- * @returns {Promise<import('pocketbase').default['authStore']['record']>} The new user record.
+ * @returns {Promise<object>} The new user record (the `record` property from the auth response).
  * @throws {Error} If account creation fails.
  */
 export async function createAccount(email, password, name) {
@@ -88,7 +118,7 @@ export function logout() {
  * Business Logic: Returns true if an auth token is stored in localStorage
  * and has not expired. Does NOT validate against the server — for a quick
  * check use autoRefresh().
- * @returns {boolean}
+ * @returns {boolean} True if a valid (non-expired) auth token exists.
  */
 export function isAuthenticated() {
   const pb = getClient();
@@ -96,11 +126,11 @@ export function isAuthenticated() {
 }
 
 /**
- * Get the currently authenticated user record.
- * Business Logic: PocketBase stores the authenticated model in authStore.model.
- * The .record property does not exist on the auth store — only on the
- * auth response object. This returns the stored model.
- * @returns {object | null} The user record, or null if not authenticated.
+ * Get the currently authenticated user record from the auth store.
+ * Business Logic: PocketBase's authStore caches the deserialised user record
+ * in its `model` property. This is distinct from the `record` property on
+ * the auth response object (returned by authWithPassword()).
+ * @returns {object | null} The user record from the auth store, or null if not authenticated.
  */
 export function getUser() {
   const pb = getClient();
@@ -120,6 +150,8 @@ export async function autoRefresh() {
 
   try {
     // Try to refresh the token with the server
+    // In v0.39.x, authRefresh() validates the stored token and returns
+    // a fresh one if the server is reachable
     await pb.collection('users').authRefresh();
     return true;
   } catch {

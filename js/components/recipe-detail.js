@@ -10,7 +10,7 @@
  */
 import { escapeHtml, formatQty } from '../utils/dom-utils.js';
 import { registerOverlay } from '../overlay-manager.js';
-import { getRecipeCategoryName } from '../store/recipe-categories.store.js';
+import { getRecipeCategoryName } from '../store.js';
 import { STRINGS, t } from '../strings/i18n.js';
 
 /**
@@ -186,7 +186,7 @@ export class RecipeDetail extends HTMLElement {
     if (!body) return;
 
     try {
-      const { getRecipeWithIngredients, enrichIngredients } = await import('../store/recipes.store.js');
+      const { getRecipeWithIngredients, enrichIngredients } = await import('../store.js');
 
       const result = await getRecipeWithIngredients(recipeId);
       if (!result) {
@@ -255,7 +255,7 @@ export class RecipeDetail extends HTMLElement {
         </div>
         <div class="recipe-detail__ingredients" id="detail-ingredients-list">
           ${enriched.map((ing) => {
-            const scaledQty = formatQty(Math.round(ing.quantity * scaleFactor * 10) / 10, ing.unitId);
+            const scaledQty = formatQty(Math.round(ing.quantity * scaleFactor * 10) / 10, ing.unit);
             return `
               <div class="recipe-detail__ingredient">
                 <div class="recipe-detail__ingredient-info">

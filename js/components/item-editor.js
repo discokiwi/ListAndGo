@@ -14,7 +14,7 @@ import { STRINGS, t } from '../strings/i18n.js';
  * @class
  */
 export class ItemEditor extends HTMLElement {
-  /** @type {import("../db.js").Item | null} */
+  /** @type {import('../store.js').Item | null} */
   #currentItem = null;
 
   /** @type {string} */
@@ -112,7 +112,7 @@ export class ItemEditor extends HTMLElement {
               </select>
               <svg class="ie-select-chevron" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg>
             </div>
-            <input class="ie-input" type="text" id="ie-unit-custom" placeholder="${t(STRINGS.itemEditor.form.unitPlaceholder)}" autocomplete="off" value="${this.#escapeHtml(item?.unitId || '')}" style="display:none" />
+            <input class="ie-input" type="text" id="ie-unit-custom" placeholder="${t(STRINGS.itemEditor.form.unitPlaceholder)}" autocomplete="off" value="${this.#escapeHtml(item?.unit || '')}" style="display:none" />
           </div>
         </div>
 
@@ -225,21 +225,21 @@ export class ItemEditor extends HTMLElement {
 
   /**
    * Populate the category select and unit select/text fields from the database.
-   * @param {import("../db.js").Item | null} item - Current item for preselection.
+   * @param {import('../store.js').Item | null} item - Current item for preselection.
    * @returns {Promise<void>}
    */
   async #populateDropdowns(item) {
     try {
-      const { db } = await import('../db.js');
+      const { getAllCategories } = await import('../store.js');
       const { UNIT_SUGGESTIONS } = await import('../utils/unit-suggestions.js');
 
       // ---- Category dropdown ----
       const catSelect = /** @type {HTMLSelectElement | null} */ (this.querySelector('#ie-category'));
       if (catSelect) {
         catSelect.innerHTML = `<option value="">${t(STRINGS.itemEditor.form.categorySelect)}</option>`;
-        const categories = await db.categories.orderBy('name').toArray();
+        const categories = [...(await getAllCategories())].sort((a, b) => a.name.localeCompare(b.name));
 
-        categories.forEach((/** @type {import("../db.js").Category} */ cat) => {
+        categories.forEach((/** @type {import('../store.js').Category} */ cat) => {
           const opt = document.createElement('option');
           opt.value = cat.id;
           opt.textContent = cat.name;
@@ -249,7 +249,7 @@ export class ItemEditor extends HTMLElement {
 
         // In add mode, default to "Droge Voeding"
         if (!item) {
-          const defaultCat = categories.find((/** @type {import("../db.js").Category} */ c) => c.name === 'Droge Voeding');
+          const defaultCat = categories.find((/** @type {import('../store.js').Category} */ c) => c.name === 'Droge Voeding');
           if (defaultCat) catSelect.value = defaultCat.id;
         }
       }
@@ -278,7 +278,7 @@ export class ItemEditor extends HTMLElement {
       unitSelect.appendChild(otherOpt);
 
       // Determine if the item's unit is one of the common suggestions or custom
-      const unitValue = item?.unitId || '';
+      const unitValue = item?.unit || '';
       const isCommon = UNIT_SUGGESTIONS.includes(unitValue);
 
       if (unitValue && isCommon) {
@@ -383,19 +383,19 @@ export class ItemEditor extends HTMLElement {
     const categoryId = categorySelect?.value || 'uncategorized';
     const defaultQty = qtyInput?.value ? parseInt(qtyInput.value, 10) : 1;
     // Read unit value: from custom text input if visible, otherwise from select
-    let unitId;
+    let unit;
     if (unitCustom?.style.display !== 'none' && unitCustom?.value?.trim()) {
-      unitId = unitCustom.value.trim();
+      unit = unitCustom.value.trim();
     } else if (unitSelect?.value && unitSelect.value !== '__custom__') {
-      unitId = unitSelect.value;
+      unit = unitSelect.value;
     } else {
-      unitId = 'stuks';
+      unit = 'stuks';
     }
     const isMultiUse = multiUseCheck?.checked || false;
     const isEssential = essentialBtn?.classList.contains('ie-star-btn--on') || false;
 
     try {
-      const { addItem, updateItem } = await import('../store/items.store.js');
+      const { addItem, updateItem } = await import('../store.js');
 
       /** @type {string} */
       let savedItemId = '';
@@ -404,10 +404,9 @@ export class ItemEditor extends HTMLElement {
 
       if (this.#mode === 'add') {
         savedItemId = await addItem({
-          workspaceId: 'default',
           name,
           categoryId,
-          unitId,
+          unit,
           defaultQty,
           isEssential,
           isMultiUse,
@@ -417,7 +416,7 @@ export class ItemEditor extends HTMLElement {
         savedItemName = this.#currentItem.name;
         this.#currentItem.name = name;
         this.#currentItem.categoryId = categoryId;
-        this.#currentItem.unitId = unitId;
+        this.#currentItem.unit = unit;
         this.#currentItem.defaultQty = defaultQty;
         this.#currentItem.isEssential = isEssential;
         this.#currentItem.isMultiUse = isMultiUse;
@@ -448,7 +447,7 @@ export class ItemEditor extends HTMLElement {
     if (!this.#currentItem) return;
 
     try {
-      const { deleteItem } = await import('../store/items.store.js');
+      const { deleteItem } = await import('../store.js');
       await deleteItem(this.#currentItem.id);
 
       this.#hide();
@@ -468,13 +467,12 @@ export class ItemEditor extends HTMLElement {
     if (!this.#currentItem) return;
 
     try {
-      const { addItem } = await import('../store/items.store.js');
+      const { addItem } = await import('../store.js');
       const dup = { ...this.#currentItem };
       await addItem({
-        workspaceId: dup.workspaceId,
         name: dup.name,
         categoryId: dup.categoryId,
-        unitId: dup.unitId,
+        unit: dup.unit,
         defaultQty: dup.defaultQty,
         isEssential: dup.isEssential,
         isMultiUse: dup.isMultiUse,
@@ -557,7 +555,7 @@ export class ItemEditor extends HTMLElement {
 
   /**
    * Open the editor for editing an existing item.
-   * @param {import("../db.js").Item} item - The item to edit.
+   * @param {import('../store.js').Item} item - The item to edit.
    * @returns {void}
    */
   openEdit(item) {

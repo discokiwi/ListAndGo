@@ -1,6 +1,6 @@
 // @ts-check
 import { escapeHtml } from '../utils/dom-utils.js';
-import { getCategoryName } from '../store/categories.store.js';
+import { getCategoryName } from '../store.js';
 
 /**
  * Ingredient Picker Web Component — autocomplete search bottom sheet.
@@ -90,7 +90,7 @@ export class IngredientPicker extends HTMLElement {
 
     try {
       // Dynamically import items store to avoid circular deps
-      const { searchItems } = await import('../store/items.store.js');
+      const { searchItems } = await import('../store.js');
       const results = await searchItems(query);
 
       this._renderResults(results, query);
@@ -107,7 +107,7 @@ export class IngredientPicker extends HTMLElement {
     this._abortController?.abort();
 
     try {
-      const { getEssentialItems, getAllItems } = await import('../store/items.store.js');
+      const { getEssentialItems, getAllItems } = await import('../store.js');
       const essentials = await getEssentialItems();
       const all = await getAllItems();
 
@@ -131,7 +131,7 @@ export class IngredientPicker extends HTMLElement {
 
   /**
    * Render search results into the results container.
-   * @param {import("../db.js").Item[]} items - Items to display.
+   * @param {import('../store.js').Item[]} items - Items to display.
    * @param {string} _query - The search query (unused but kept for context).
    * @param {boolean} isRecent - Whether these are recent/essential items.
    */
@@ -156,10 +156,10 @@ export class IngredientPicker extends HTMLElement {
       <button class="picker-result" data-item-id="${item.id}"
               data-name="${escapeHtml(item.name)}"
               data-category="${escapeHtml(item.categoryId)}"
-              data-unit="${escapeHtml(item.unitId)}"
+              data-unit="${escapeHtml(item.unit)}"
               data-qty="${item.defaultQty}">
         <span class="picker-result__name">${escapeHtml(item.name)}</span>
-        <span class="picker-result__meta">${getCategoryName(item.categoryId)} · ${item.defaultQty} ${item.unitId}</span>
+        <span class="picker-result__meta">${getCategoryName(item.categoryId)} · ${item.defaultQty} ${item.unit}</span>
       </button>
     `).join('');
 

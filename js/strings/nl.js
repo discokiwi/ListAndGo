@@ -43,6 +43,15 @@ const STRINGS_NL = {
     deleteItemAria: "Item verwijderen",
   },
 
+  // Sync-status (PocketBase)
+  sync: {
+    notSaved: "Niet opgeslagen — controleer je verbinding",
+    syncing: "Synchroniseren…",
+    synced: "Gesynchroniseerd",
+    offline: "Offline",
+    error: "Synchroniseren mislukt",
+  },
+
   // Auth
   auth: {
     loggedOut: {

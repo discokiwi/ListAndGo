@@ -1,18 +1,17 @@
-// @ts-nocheck -- Dexie is global via CDN, TS can't resolve
+// @ts-check
 /**
  * Application entry point for List&GO PWA.
- * Business Logic: Initializes the Dexie database, seeds default data (categories,
- * units, items) in the correct dependency order, registers the router for SPA
- * navigation, and registers the Service Worker for offline support. Listens for
- * 'categories-changed' events to refresh the UI after settings changes.
- * On boot, checks for a stored PocketBase auth token to restore the session.
+ * Business Logic: Initialises the unified store (synchronous localStorage cache,
+ * one-time non-destructive Dexie import and default seeding), restores any
+ * stored PocketBase session, registers the router and wires the Service Worker.
+ * The store is now the only module that talks to storage and PocketBase.
  * @module
  */
 
 import { initRouter } from './router.js';
 import { initOverlayManager } from './overlay-manager.js';
 import { STRINGS } from './strings/i18n.js';
-import { tryAutoRefresh } from './store/auth.store.js';
+import { initStore, tryAutoRefresh } from './store.js';
 
 // Import all Web Components so their customElements.define() calls execute.
 // The router creates these elements by tag name, so they must be registered.
@@ -38,7 +37,7 @@ import './components/recipe-editor.js';
 
 /**
  * Register the Service Worker for offline-first support.
- * @returns {Promise<void>}
+ * @returns {Promise<void>} Resolves after registration completes or fails.
  */
 async function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
@@ -49,40 +48,6 @@ async function registerServiceWorker() {
       console.error('Service Worker registration failed:', err);
     }
   }
-}
-
-/**
- * Initialize the Dexie database and seed all default data.
- * Business Logic: Seeds must run in order because items reference category
- * and unit UUIDs. Categories are seeded first, then units, then items.
- * The category color cache is loaded after seeding.
- * @returns {Promise<void>}
- */
-async function initDatabase() {
-  // Dexie is loaded globally via <script> in index.html
-  if (typeof Dexie === 'undefined') {
-    console.warn('Dexie not loaded yet, retrying…');
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    return initDatabase();
-  }
-
-  // The db module is self-initializing
-  await import('./db.js');
-
-  // Seed in dependency order
-  const { seedCategories } = await import('./store/categories.store.js');
-  const { seedRecipeCategories } = await import('./store/recipe-categories.store.js');
-  const { seedItems } = await import('./store/items.store.js');
-  const { seedRecipes } = await import('./store/recipes.store.js');
-  const { loadCategoryColorCache } = await import('./utils/category-colors.js');
-
-  await seedCategories();
-  await seedRecipeCategories();
-  await seedItems();
-  await seedRecipes();
-  await loadCategoryColorCache();
-
-  console.log('Database initialized and seeded');
 }
 
 /**
@@ -117,18 +82,18 @@ function updatePageTitle() {
 
 /**
  * Main app initialization.
- * @returns {Promise<void>}
+ * @returns {Promise<void>} Resolves when boot wiring is complete.
  */
 async function initApp() {
   try {
-    await initDatabase();
+    await initStore();
   } catch (err) {
-    console.error('Database init error:', err);
+    console.error('Store init error:', err);
   }
 
-  // Try to restore a previous PocketBase auth session
+  // Try to restore a previous PocketBase auth session (non-blocking)
   tryAutoRefresh().catch(() => {
-    // Silent fail — guest mode is fine
+    // Silent fail — cached data stays usable offline
   });
 
   // Initialize the overlay manager (blocks navigation while modals/drawers are open)
@@ -148,24 +113,35 @@ async function initApp() {
   initRouter();
 
   // Wire the top bar settings button to open the settings drawer
-  const settingsDrawer = document.querySelector('settings-panel');
+  const settingsDrawer = /** @type {{ open?: () => void } | null} */ (
+    /** @type {unknown} */ (document.querySelector('settings-panel'))
+  );
   document.addEventListener('open-settings', () => {
     if (settingsDrawer && typeof settingsDrawer.open === 'function') {
       settingsDrawer.open();
     }
   });
 
-  // Listen for category changes to refresh UI components
+  // Listen for category changes to refresh the synchronous color cache
   document.addEventListener('categories-changed', async () => {
     const { loadCategoryColorCache } = await import('./utils/category-colors.js');
     await loadCategoryColorCache();
-
-    // Dispatch a general update event for any component that needs to re-render
     document.dispatchEvent(new CustomEvent('items-updated'));
   });
 
   // Register Service Worker (non-blocking)
   registerServiceWorker().catch(console.warn);
+
+  // A rolled-back write: the store already restored the previous state, so the
+  // snackbar only has to tell the shopper the tap never reached the family.
+  document.addEventListener('sync-failed', () => {
+    const snackbar = /** @type {{ show?: (message: string, options?: object) => void } | null} */ (
+      /** @type {unknown} */ (document.querySelector('app-snackbar'))
+    );
+    if (snackbar && typeof snackbar.show === 'function') {
+      snackbar.show(STRINGS.sync.notSaved, { type: 'removed' });
+    }
+  });
 }
 
 // Boot the application

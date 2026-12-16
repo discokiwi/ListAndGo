@@ -43,6 +43,15 @@ const STRINGS_EN = {
     deleteItemAria: "Delete item",
   },
 
+  // Sync status (PocketBase)
+  sync: {
+    notSaved: "Not saved — check your connection",
+    syncing: "Syncing…",
+    synced: "Synced",
+    offline: "Offline",
+    error: "Sync failed",
+  },
+
   // Auth
   auth: {
     loggedOut: {

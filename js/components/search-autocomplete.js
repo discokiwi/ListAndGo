@@ -10,7 +10,7 @@
  * the user has typed a query, regardless of whether there are matching results.
  * @module
  */
-import { getCategoryName } from '../store/categories.store.js';
+import { getCategoryName } from '../store.js';
 import { escapeHtml } from '../utils/dom-utils.js';
 
 /**
@@ -152,7 +152,7 @@ export class SearchAutocomplete extends HTMLElement {
     if (!this._dropdown) return;
 
     try {
-      const { searchItems } = await import('../store/items.store.js');
+      const { searchItems } = await import('../store.js');
       const results = await searchItems(query);
 
       // Always show "Create new item" as the first item when query is non-empty
@@ -168,11 +168,11 @@ export class SearchAutocomplete extends HTMLElement {
                   data-item-id="${item.id}"
                    data-name="${escapeHtml(item.name)}"
                    data-category="${escapeHtml(item.categoryId)}"
-                   data-unit="${escapeHtml(item.unitId)}"
+                   data-unit="${escapeHtml(item.unit)}"
                   data-qty="${item.defaultQty}">
             <div class="search-autocomplete__item-content">
               <span class="search-autocomplete__item-name">${escapeHtml(item.name)}</span>
-              <span class="search-autocomplete__item-meta">${catName} · ${item.defaultQty} ${item.unitId}</span>
+              <span class="search-autocomplete__item-meta">${catName} · ${item.defaultQty} ${item.unit}</span>
             </div>
           </button>
         `}).join('');

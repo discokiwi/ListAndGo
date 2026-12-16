@@ -8,7 +8,7 @@
  * @module
  */
 
-import { categoryCache, refreshCategoryCache } from '../store/categories.store.js';
+import { categoryCache, refreshCategoryCache } from '../store.js';
 
 /**
  * Load the category color cache from Dexie.

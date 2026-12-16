@@ -30,7 +30,7 @@ export class RecipeEditor extends HTMLElement {
   _drawer = null;
   /** @type {HTMLDivElement | null} */
   _backdrop = null;
-  /** @type {Array<{itemId: string, name: string, qty: number, unitId: string}>} */
+  /** @type {Array<{itemId: string, name: string, qty: number, unit: string}>} */
   _ingredients = [];
   /** @type {string} */
   _pendingCreateQuery = '';
@@ -218,7 +218,7 @@ export class RecipeEditor extends HTMLElement {
    */
   async _loadAndOpen(recipeId) {
     try {
-      const { getRecipeWithIngredients, enrichIngredients } = await import('../store/recipes.store.js');
+      const { getRecipeWithIngredients, enrichIngredients } = await import('../store.js');
       const result = await getRecipeWithIngredients(recipeId);
 
       if (!result) {
@@ -233,7 +233,7 @@ export class RecipeEditor extends HTMLElement {
         itemId: ing.itemId,
         name: ing.itemName,
         qty: ing.quantity,
-        unitId: ing.unitId,
+        unit: ing.unit,
       }));
 
       this._renderForm(recipe);
@@ -276,7 +276,7 @@ export class RecipeEditor extends HTMLElement {
 
   /**
    * Render the full form into the editor body.
-   * @param {import('../db.js').Recipe | null} recipe - The recipe to edit, or null for add.
+   * @param {import('../store.js').Recipe | null} recipe - The recipe to edit, or null for add.
    * @returns {void}
    */
   _renderForm(recipe) {
@@ -293,7 +293,7 @@ export class RecipeEditor extends HTMLElement {
       <div class="recipe-editor__ingredient-row">
         <span class="recipe-editor__ingredient-name">${escapeHtml(ing.name)}</span>
         <input class="recipe-editor__ingredient-qty" type="text" value="${ing.qty}" data-ingredient-qty="${i}" />
-        <span class="recipe-editor__ingredient-unit">${escapeHtml(ing.unitId)}</span>
+        <span class="recipe-editor__ingredient-unit">${escapeHtml(ing.unit)}</span>
         <button class="recipe-editor__ingredient-delete" data-index="${i}" aria-label="${STRINGS.recipeEditor.form.removeAria}">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
         </button>
@@ -371,17 +371,17 @@ export class RecipeEditor extends HTMLElement {
 
   /**
    * Populate the category dropdown from the DB.
-   * @param {import('../db.js').Recipe | null} recipe - Current recipe for preselection.
+   * @param {import('../store.js').Recipe | null} recipe - Current recipe for preselection.
    * @returns {Promise<void>}
    */
   async _populateCategories(recipe) {
     try {
-      const { db } = await import('../db.js');
+      const { getAllRecipeCategories } = await import('../store.js');
       const select = document.getElementById('re-category');
       if (!select) return;
 
       select.innerHTML = `<option value="">${STRINGS.recipeEditor.form.categorySelect}</option>`;
-      const categories = await db.recipeCategories.orderBy('name').toArray();
+      const categories = await getAllRecipeCategories();
       categories.forEach((cat) => {
         const opt = document.createElement('option');
         opt.value = cat.id;
@@ -419,7 +419,7 @@ export class RecipeEditor extends HTMLElement {
         itemId: detail.itemId,
         name: detail.name,
         qty: detail.qty || 1,
-        unitId: detail.unit || 'pcs',
+        unit: detail.unit || 'pcs',
       });
       autoComplete.clear();
     });
@@ -464,7 +464,7 @@ export class RecipeEditor extends HTMLElement {
 
   /**
    * Add an ingredient to the list and re-render.
-   * @param {{itemId: string, name: string, qty: number, unitId: string}} ingredient - The ingredient data.
+   * @param {{itemId: string, name: string, qty: number, unit: string}} ingredient - The ingredient data.
    * @returns {void}
    */
   _addIngredient(ingredient) {
@@ -498,7 +498,7 @@ export class RecipeEditor extends HTMLElement {
       <div class="recipe-editor__ingredient-row">
         <span class="recipe-editor__ingredient-name">${escapeHtml(ing.name)}</span>
         <input class="recipe-editor__ingredient-qty" type="text" value="${ing.qty}" data-ingredient-qty="${i}" />
-        <span class="recipe-editor__ingredient-unit">${escapeHtml(ing.unitId)}</span>
+        <span class="recipe-editor__ingredient-unit">${escapeHtml(ing.unit)}</span>
         <button class="recipe-editor__ingredient-delete" data-index="${i}" aria-label="${STRINGS.recipeEditor.form.removeAria}">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
         </button>
@@ -525,7 +525,7 @@ export class RecipeEditor extends HTMLElement {
    */
   async _addSavedItemAsIngredient(itemId) {
     try {
-      const { getItemById } = await import('../store/items.store.js');
+      const { getItemById } = await import('../store.js');
       const item = await getItemById(itemId);
       if (!item) return;
 
@@ -533,7 +533,7 @@ export class RecipeEditor extends HTMLElement {
         itemId: item.id,
         name: item.name,
         qty: item.defaultQty || 1,
-        unitId: item.unitId || 'pcs',
+        unit: item.unit || 'pcs',
       });
     } catch (err) {
       console.error('Failed to add saved item as ingredient:', err);
@@ -572,10 +572,10 @@ export class RecipeEditor extends HTMLElement {
       const ingredients = this._ingredients.map((ing) => ({
         itemId: ing.itemId,
         quantity: ing.qty,
-        unitId: ing.unitId,
+        unit: ing.unit,
       }));
 
-      const { addRecipe, updateRecipe, replaceRecipeIngredients } = await import('../store/recipes.store.js');
+      const { addRecipe, updateRecipe, replaceRecipeIngredients } = await import('../store.js');
 
       if (this._mode === 'add') {
         await addRecipe({
@@ -618,7 +618,7 @@ export class RecipeEditor extends HTMLElement {
     if (!this._currentRecipeId) return;
 
     try {
-      const { deleteRecipe } = await import('../store/recipes.store.js');
+      const { deleteRecipe } = await import('../store.js');
       await deleteRecipe(this._currentRecipeId);
 
       this.close();

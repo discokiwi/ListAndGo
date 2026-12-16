@@ -1,6 +1,6 @@
 // @ts-check
 import { escapeHtml } from '../utils/dom-utils.js';
-import { getCategoryColor, getCategoryName, sortCategoriesByOrder } from '../store/categories.store.js';
+import { getCategoryColor, getCategoryName, sortCategoriesByOrder } from '../store.js';
 import { STRINGS, t } from '../strings/i18n.js';
 
 /**
@@ -14,7 +14,7 @@ import { STRINGS, t } from '../strings/i18n.js';
  * @class
  */
 export class ItemsLibrary extends HTMLElement {
-  /** @type {import("../db.js").Item[]} */
+  /** @type {import('../store.js').Item[]} */
   #allItems = [];
 
   /** @type {string} */
@@ -154,8 +154,8 @@ export class ItemsLibrary extends HTMLElement {
     if (!container) return;
 
     try {
-      const { getAllItems } = await import('../store/items.store.js');
-      /** @type {import("../db.js").Item[]} */
+      const { getAllItems } = await import('../store.js');
+      /** @type {import('../store.js').Item[]} */
       this.#allItems = await getAllItems();
 
       if (this.#allItems.length === 0) {
@@ -189,7 +189,7 @@ export class ItemsLibrary extends HTMLElement {
 
   /**
    * Render filtered items grouped by category into inventory rows.
-   * @param {import("../db.js").Item[]} items - The filtered items to render.
+   * @param {import('../store.js').Item[]} items - The filtered items to render.
    * @param {HTMLElement} container - The DOM element to render into.
    * @returns {void}
    */
@@ -200,7 +200,7 @@ export class ItemsLibrary extends HTMLElement {
     }
 
     // Group items by category
-    /** @type {{ [key: string]: import("../db.js").Item[] }} */
+    /** @type {{ [key: string]: import('../store.js').Item[] }} */
     const grouped = {};
     items.forEach((item) => {
       const cat = item.categoryId || 'uncategorized';
@@ -260,12 +260,12 @@ export class ItemsLibrary extends HTMLElement {
 
   /**
    * Render a single item row using flat list style with category accent border.
-   * @param {import("../db.js").Item} item - The item data to render.
+   * @param {import('../store.js').Item} item - The item data to render.
    * @returns {string} HTML string for the row.
    */
   #renderItemRow(item) {
     const accentColor = getCategoryColor(item.categoryId || '');
-    const qtyText = item.defaultQty ? `${item.defaultQty} ${item.unitId || ''}`.trim() : '';
+    const qtyText = item.defaultQty ? `${item.defaultQty} ${item.unit || ''}`.trim() : '';
     const isMultiUse = item.isMultiUse;
     const usageType = isMultiUse ? STRINGS.itemsLibrary.multiUse : '';
     const usageIconPath = isMultiUse
@@ -302,11 +302,11 @@ export class ItemsLibrary extends HTMLElement {
    */
   async #addItemToList(itemId) {
     try {
-      const { getItemById } = await import('../store/items.store.js');
+      const { getItemById } = await import('../store.js');
       const item = await getItemById(itemId);
       if (!item) return;
 
-      const { getOrCreateActiveList, addGroceryItem } = await import('../store/grocery.store.js');
+      const { getOrCreateActiveList, addGroceryItem } = await import('../store.js');
       const list = await getOrCreateActiveList();
 
       await addGroceryItem(
@@ -315,7 +315,7 @@ export class ItemsLibrary extends HTMLElement {
         item.name,
         item.categoryId || '',
         item.defaultQty || 1,
-        item.unitId || '',
+        item.unit || '',
       );
 
       // Show snackbar confirmation
@@ -353,7 +353,7 @@ export class ItemsLibrary extends HTMLElement {
       }
 
       if (itemId) {
-        const { getItemById } = await import('../store/items.store.js');
+        const { getItemById } = await import('../store.js');
         const item = await getItemById(itemId);
         if (item) editor.openEdit(item);
       } else {

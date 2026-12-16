@@ -2,10 +2,19 @@
 /* global Dexie -- provided by <script> tag in index.html */
 /**
  * Dexie database definition for List&GO.
- * Business Logic: Defines all IndexedDB tables with sync fields (workspaceId,
- * updatedAt, isSynced, isDeleted) for offline-first family sync. Every write
- * sets isSynced = 0 so the sync engine can push dirty records to PocketBase.
- * Dexie is loaded globally via <script> tag pointing to js/vendor/dexie.min.js.
+ * Business Logic: Defines the tables of the **read-only legacy IndexedDB
+ * backup** ("listandgo-db"). The app no longer writes here: `js/store.js` owns
+ * all data (localStorage-backed Maps) and imports this database exactly once
+ * via `importFromDexie()` to rescue pre-upgrade data. Dexie is loaded globally
+ * via <script> tag pointing to js/vendor/dexie.min.js.
+ *
+ * IMPORTANT: the table/index definitions below deliberately describe the OLD
+ * workspace-model schema (workspaceId, updatedAt, isSynced, isDeleted,
+ * items.unitId, mealPlans.date, storeLayouts). They are NOT out of date — they
+ * must match what is physically stored in IndexedDB, otherwise the legacy
+ * database cannot be opened and the one-time import silently yields nothing.
+ * Do not "fix" these field names to the current schema (see
+ * manual-pocketbase-setup.md §4).
  * @module
  */
 
@@ -20,8 +29,8 @@
  * @property {boolean} isEssential - Whether the item appears in the Essentials quick-add sheet.
  * @property {boolean} isMultiUse - Whether the item is multi-use (e.g. pepper) vs single-use consumable (e.g. milk).
  * @property {string} updatedAt - ISO timestamp for sync conflict resolution.
- * @property {number} isSynced - 0 = dirty, 1 = synced.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -32,8 +41,8 @@
  * @property {string} color - Hex color value for accent display.
  * @property {number} sortOrder - Display order (0-based index) for store layout sorting.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -42,8 +51,8 @@
  * @property {string} workspaceId - FK to workspace.
  * @property {string} name - Display name (e.g. "Pasta", "Salad").
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -52,8 +61,8 @@
  * @property {string} workspaceId - FK to workspace.
  * @property {string} name - Display name (e.g., "kg", "pcs").
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -67,8 +76,8 @@
  * @property {string} instructionsUrl - Optional external link.
  * @property {string} notes - Free-form notes.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -80,8 +89,8 @@
  * @property {number} quantity - Amount per servingsBase.
  * @property {string} unitId - Unit reference.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -93,8 +102,8 @@
  * @property {boolean} isArchived - Archived past lists.
  * @property {string} createdAt - ISO timestamp.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -110,8 +119,8 @@
  * @property {boolean} isChecked - In-cart state.
  * @property {string} sourceRecipeIds - JSON array of recipe IDs.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -123,8 +132,8 @@
  * @property {number} servingsTarget - Overrides recipe's servingsBase.
  * @property {boolean} isCooked - Marks recipe as done.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -135,8 +144,8 @@
  * @property {string} categoryOrder - JSON array of category names.
  * @property {boolean} isActive - Currently active layout.
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -145,8 +154,8 @@
  * @property {string} name - e.g. "My Workspace".
  * @property {string} shareCode - Invite code (nullable).
  * @property {string} updatedAt - ISO timestamp.
- * @property {number} isSynced - Dirty flag.
- * @property {number} isDeleted - 0 = active, 1 = soft-deleted.
+ * @property {boolean} isSynced - true = synced, false = dirty.
+ * @property {boolean} isDeleted - true = soft-deleted, false = active.
  */
 
 /**
@@ -154,6 +163,29 @@
  * @property {string} key - e.g. "default_servings".
  * @property {string} value - JSON-serialized value.
  */
+
+const GUEST_WORKSPACE_KEY = 'listandgo_guest_workspace_id';
+
+/**
+ * Get or create a persistent guest workspace UUID stored in localStorage.
+ * Business Logic: Guest users need a stable workspaceId that survives restarts
+ * so the sync engine can push seed data to PocketBase without remapping.
+ * On signup, this ID becomes the user's real workspace in PocketBase.
+ * @returns {string} The guest workspace UUID.
+ */
+export function getGuestWorkspaceId() {
+  try {
+    let id = localStorage.getItem(GUEST_WORKSPACE_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(GUEST_WORKSPACE_KEY, id);
+    }
+    return id;
+  } catch {
+    // localStorage may not be available (private browsing etc.)
+    return 'default';
+  }
+}
 
 /**
  * Dexie database for List&GO.

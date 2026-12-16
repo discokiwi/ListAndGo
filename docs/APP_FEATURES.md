@@ -25,12 +25,12 @@ The main shopping list screen, displayed on app launch. Shows the active grocery
 *Implementation: `grocery-row.js` → `_handleCheck()`, `grocery.store.js` → `toggleChecked()`*
 
 ### F5. Long-press enters edit mode
-**As a user**, I can long-press (500ms) any item row to enter edit mode. The background gets a semi-transparent overlay, each row's checkbox is replaced by a quantity stepper and a delete button. Tapping the overlay exits edit mode.  
+**As a user**, I can long-press (500ms) any item row to enter edit mode. The background gets a semi-transparent overlay, each row's checkbox is replaced by an editable quantity text field and a delete button. Tapping the overlay exits edit mode.  
 *Implementation: `grocery-list.js` → `_enterEditMode()` / `_exitEditMode()`, `grocery-row.js` → `_onRowPointerDown()`*
 
-### F6. Adjust item quantity in edit mode
-**As a user**, in edit mode I can use the `+`/`-` stepper on any row to change its quantity. The change is immediately saved to the database and reflected in the row's qty label.  
-*Implementation: `grocery-row.js` → `_handleStepperChange()`, `grocery.store.js` → `updateQty()`*
+### F6. Edit item quantity text in edit mode
+**As a user**, in edit mode I can tap the quantity text on any row (e.g. "300 gram + 1 tbsp") and rewrite it. The change is saved immediately and reflected in the row's qty label. Every time an item is added again (from a recipe or the essentials sheet), the new quantity is appended to that text with a " + " instead of being summed.  
+*Implementation: `grocery-row.js` → `_handleQtyInputChange()`, `js/store.js` → `updateQty()`, `addGroceryItem()` → `joinQtyText()`*
 
 ### F7. Delete item in edit mode
 **As a user**, in edit mode I can tap the trash icon on any row to delete it. The item is removed from Dexie, and a snackbar appears with "Removed [item]" and an Undo button (6s timeout). Tapping Undo re-adds the item to the list.  
@@ -113,7 +113,7 @@ Recipe library with search, filter chips, and card-based list.
 - **All** — shows all recipes
 - **Favourites** — shows only starred/favourite recipes
 - **30 min** — shows recipes with prep time ≤ 30 minutes
-- **Recent** — shows the 20 most recently updated recipes  
+- **Recent** — shows the 20 recipes most recently added to the meal plan (sorted by `usedAt`)  
 *Implementation: `recipe-library.js` → `_setActiveFilter()`, `recipes.store.js` → `getFavouriteRecipes()`, `getRecipesUnderTime()`, `getRecentRecipes()`*
 
 ### F24. Add new recipe ("+ New" or FAB)
@@ -309,7 +309,7 @@ Opened by tapping the gear icon in the top bar. A slide-in drawer with 4 tabbed 
 ## Known Gaps / Not Yet Implemented
 
 - **Smart Merge (Recipe → Grocery List):** The ARCHITECTURE.md §6 describes the core algorithm for adding recipe ingredients to the grocery list when a recipe is added to the meal plan. The `add-recipe-to-plan` event is dispatched from `recipe-library.js` but no listener processes it yet.
-- **PocketBase sync:** The architecture defines `sync.js` and `pocketbase.js` for family sync, but these modules are not yet created. All data is currently local-only (isSynced is always set to 0).
+- **PocketBase sync:** Family sync lives in `js/store.js` (the shared client in `js/pocketbase.js` only handles auth): the eight collections mirror to PocketBase, realtime events refresh the affected collection, check-offs queue while offline, and a rejected write is rolled back with a "Not saved" snackbar. There is no separate `sync.js` — see `manual-pocketbase-setup.md` §10 for the behaviour and the server setup.
 - **Multi-list support:** The `groceryLists` table supports multiple lists and archiving, but the UI only shows the active list. No list switcher or archive viewer exists.
 - **Store layout assignment:** The store layout category order exists as a setting but is not user-facing beyond the Settings → Store tab reorder UI.
 - **Notification bell:** The bell icon in the top bar has no functional behavior.

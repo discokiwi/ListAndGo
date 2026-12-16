@@ -15,7 +15,7 @@
  * @class
  */
 import { escapeHtml } from '../utils/dom-utils.js';
-import { getRecipeCategoryName } from '../store/recipe-categories.store.js';
+import { getRecipeCategoryName } from '../store.js';
 import { STRINGS, t } from '../strings/i18n.js';
 import './quantity-stepper.js';
 
@@ -25,7 +25,7 @@ import './quantity-stepper.js';
  * @augments HTMLElement
  */
 export class MealPlanner extends HTMLElement {
-  /** @type {Array<{ mealPlan: import('../db.js').MealPlan, recipe: import('../db.js').Recipe | undefined }>} */
+  /** @type {Array<{ mealPlan: import('../store.js').MealPlan, recipe: import('../store.js').Recipe | undefined }>} */
   _plans = [];
   /** @type {HTMLDivElement | null} */
   _container = null;
@@ -164,7 +164,7 @@ export class MealPlanner extends HTMLElement {
     if (!this._container) return;
 
     try {
-      const { getMealPlansWithRecipes } = await import('../store/mealplan.store.js');
+      const { getMealPlansWithRecipes } = await import('../store.js');
       this._plans = await getMealPlansWithRecipes();
       this._render();
     } catch (err) {
@@ -238,8 +238,8 @@ export class MealPlanner extends HTMLElement {
    * Render a single meal plan card in edit mode.
    * Business Logic: Shows only the recipe title, a servings quantity stepper,
    * and a delete button. Used when the list is in edit mode on uncooked cards.
-   * @param {import('../db.js').MealPlan} mealPlan - The meal plan entry.
-   * @param {import('../db.js').Recipe | undefined} recipe - The associated recipe.
+   * @param {import('../store.js').MealPlan} mealPlan - The meal plan entry.
+   * @param {import('../store.js').Recipe | undefined} recipe - The associated recipe.
    * @returns {string} HTML string for the edit-mode card.
    */
   _renderEditCard(mealPlan, recipe) {
@@ -279,8 +279,8 @@ export class MealPlanner extends HTMLElement {
 
   /**
    * Render a single meal plan card.
-   * @param {import('../db.js').MealPlan} mealPlan - The meal plan entry.
-   * @param {import('../db.js').Recipe | undefined} recipe - The associated recipe.
+   * @param {import('../store.js').MealPlan} mealPlan - The meal plan entry.
+   * @param {import('../store.js').Recipe | undefined} recipe - The associated recipe.
    * @param {boolean} isCooked - Whether this card is cooked/greyed out.
    * @returns {string} HTML string for the card.
    */
@@ -473,7 +473,7 @@ export class MealPlanner extends HTMLElement {
     if (this._addedToGrocery.has(mealPlanId)) {
       // Remove from grocery list — call store function directly
       try {
-        const { removeItemsByRecipeId } = await import('../store/grocery.store.js');
+        const { removeItemsByRecipeId } = await import('../store.js');
         await removeItemsByRecipeId(plan.recipe.id);
         this._addedToGrocery.delete(mealPlanId);
         if (snackbar) {
@@ -513,8 +513,8 @@ export class MealPlanner extends HTMLElement {
    */
   async _showIngredientModal(recipeId, recipeTitle) {
     // Import required store functions
-    const { getRecipeWithIngredients, enrichIngredients } = await import('../store/recipes.store.js');
-    const { getOrCreateActiveList, addGroceryItem } = await import('../store/grocery.store.js');
+    const { getRecipeWithIngredients, enrichIngredients } = await import('../store.js');
+    const { getOrCreateActiveList, addGroceryItem } = await import('../store.js');
 
     // Get the recipe with its ingredients enriched with item data
     const recipeWithIngredients = await getRecipeWithIngredients(recipeId);
@@ -551,11 +551,11 @@ export class MealPlanner extends HTMLElement {
           <label class="ingredient-item" data-item-id="${ing.itemId}"
                data-name="${escapeHtml(ing.itemName)}"
                data-category="${escapeHtml(ing.categoryId)}"
-               data-unit="${escapeHtml(ing.unitId)}"
+               data-unit="${escapeHtml(ing.unit)}"
                data-qty="${ing.quantity}">
             <div class="ingredient-item__info">
               <span class="ingredient-item__name">${escapeHtml(ing.itemName)}</span>
-              <span class="ingredient-item__meta">${ing.quantity} ${ing.unitId}</span>
+              <span class="ingredient-item__meta">${ing.quantity} ${ing.unit}</span>
             </div>
             <div class="ingredient-item__check-wrapper">
               <input type="checkbox" class="ingredient-item__checkbox" checked aria-label="Select ${escapeHtml(ing.itemName)}">
@@ -577,11 +577,11 @@ export class MealPlanner extends HTMLElement {
           <label class="ingredient-item" data-item-id="${ing.itemId}"
                data-name="${escapeHtml(ing.itemName)}"
                data-category="${escapeHtml(ing.categoryId)}"
-               data-unit="${escapeHtml(ing.unitId)}"
+               data-unit="${escapeHtml(ing.unit)}"
                data-qty="${ing.quantity}">
             <div class="ingredient-item__info">
               <span class="ingredient-item__name">${escapeHtml(ing.itemName)}</span>
-              <span class="ingredient-item__meta">${ing.quantity} ${ing.unitId}</span>
+              <span class="ingredient-item__meta">${ing.quantity} ${ing.unit}</span>
             </div>
             <div class="ingredient-item__check-wrapper">
               <input type="checkbox" class="ingredient-item__checkbox" aria-label="Select ${escapeHtml(ing.itemName)}">
@@ -734,7 +734,7 @@ export class MealPlanner extends HTMLElement {
     if (!plan) return;
 
     try {
-      const { toggleMealPlanCooked } = await import('../store/mealplan.store.js');
+      const { toggleMealPlanCooked } = await import('../store.js');
       await toggleMealPlanCooked(mealPlanId, !plan.mealPlan.isCooked);
 
       // Re-load and re-render
@@ -770,8 +770,8 @@ export class MealPlanner extends HTMLElement {
       // One-time event listener for confirm
       confirmDlg.addEventListener('dialog-confirm', async () => {
         try {
-          const { clearAllMealPlans } = await import('../store/mealplan.store.js');
-          const { removeAllRecipeItems } = await import('../store/grocery.store.js');
+          const { clearAllMealPlans } = await import('../store.js');
+          const { removeAllRecipeItems } = await import('../store.js');
           await removeAllRecipeItems();
           await clearAllMealPlans();
           await this._loadPlans();
@@ -810,12 +810,12 @@ export class MealPlanner extends HTMLElement {
     const recipeId = plan.recipe ? plan.recipe.id : null;
 
     try {
-      const { removeMealPlan } = await import('../store/mealplan.store.js');
+      const { removeMealPlan } = await import('../store.js');
       await removeMealPlan(mealPlanId);
 
       // Remove grocery items sourced from this recipe
       if (recipeId) {
-        const { removeItemsByRecipeId } = await import('../store/grocery.store.js');
+        const { removeItemsByRecipeId } = await import('../store.js');
         await removeItemsByRecipeId(recipeId);
       }
 
@@ -838,7 +838,7 @@ export class MealPlanner extends HTMLElement {
          */
         const handleUndo = async () => {
           try {
-            const { addMealPlan } = await import('../store/mealplan.store.js');
+            const { addMealPlan } = await import('../store.js');
             await addMealPlan(
               deletedPlan.mealPlan.recipeId,
               deletedPlan.mealPlan.servingsTarget,
@@ -876,7 +876,7 @@ export class MealPlanner extends HTMLElement {
     if (!plan) return;
 
     try {
-      const { updateServingsTarget } = await import('../store/mealplan.store.js');
+      const { updateServingsTarget } = await import('../store.js');
       await updateServingsTarget(mealPlanId, newServings);
 
       // Update the in-memory data

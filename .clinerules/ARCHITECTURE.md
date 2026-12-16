@@ -1,5 +1,14 @@
 # Architecture & Data Model — List&GO PWA
 
+> **Status note (schema v3 — current):** the data model below is the original design sketch and is partly out of date. The authoritative schema is `manual-pocketbase-setup.md` §4. Deltas in the code today:
+> - `js/store.js` is the single data layer: in-memory Maps mirrored to localStorage; Dexie (`js/db.js`) is only a read-only legacy backup that is imported once.
+> - Records carry only `id` and `owner` — no `updatedAt`, `isSynced` or `family_id`.
+> - `store_layouts` no longer exists; category order is `categories.sortOrder`.
+> - `meal_plans` has no `date`; the planner is an unscheduled queue of recipes in the order they were added.
+> - `recipes.usedAt` records the last "Add to Plan" and drives the Recent filter.
+> - `grocery_items.qty` is display text (contributions joined with " + "), `unit` is gone, and `checkChangeAt` records the last check/uncheck.
+> - `unitId` was renamed to `unit` in `items_library` and `recipe_ingredients`.
+
 ---
 
 ## 1. Technical Stack

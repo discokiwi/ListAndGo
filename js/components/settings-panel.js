@@ -9,10 +9,21 @@
  */
 
 import { registerOverlay } from '../overlay-manager.js';
-import { addCategory, updateCategory, deleteCategory, getAllCategories, updateCategoryOrder } from '../store/categories.store.js';
-import { getAllRecipeCategories, addRecipeCategory, updateRecipeCategory, deleteRecipeCategory } from '../store/recipe-categories.store.js';
+import { addCategory, updateCategory, deleteCategory, getAllCategories, updateCategoryOrder } from '../store.js';
+import { getAllRecipeCategories, addRecipeCategory, updateRecipeCategory, deleteRecipeCategory } from '../store.js';
 import { STRINGS, t, setLanguage, getCurrentLanguage } from '../strings/i18n.js';
-import { isLoggedIn, getUser, logout } from '../store/auth.store.js';
+import { isLoggedIn, getUser, logout, getSyncStatus } from '../store.js';
+
+/**
+ * Material Symbol shown for each sync status in the Data & Sync row.
+ * @type {Record<import('../store.js').SyncStatus, string>}
+ */
+const SYNC_STATUS_ICON = {
+  offline: 'cloud_off',
+  syncing: 'cloud_sync',
+  synced: 'cloud_done',
+  error: 'cloud_alert',
+};
 
 /**
  * The 14 category accent colors from design tokens.
@@ -66,11 +77,14 @@ export class SettingsDrawer extends HTMLElement {
   /** @type {number} */
   #touchEndX = 0;
 
-  /** @type {import("../db.js").Category[]} */
+  /** Whether the document-level listeners are bound (they outlive a re-render). */
+  #documentListenersBound = false;
+
+  /** @type {import('../store.js').Category[]} */
   #categories = [];
-  /** @type {import("../db.js").Category[]} */
+  /** @type {import('../store.js').Category[]} */
   #storeCategories = [];
-  /** @type {import("../db.js").RecipeCategory[]} */
+  /** @type {import('../store.js').RecipeCategory[]} */
   #recipeCategories = [];
 
   /** Construct the component. */
@@ -293,20 +307,38 @@ export class SettingsDrawer extends HTMLElement {
       this.close();
     });
 
-    // Listen for auth changes to re-render the account tab
-    document.addEventListener('auth-changed', () => {
-      this.#renderAccountTab();
-    });
+    // Document-level listeners survive a re-render of this element (a language
+    // switch clears the DOM and calls connectedCallback again), so they are
+    // bound once — otherwise every switch would stack another copy of each.
+    if (!this.#documentListenersBound) {
+      this.#documentListenersBound = true;
 
-    // Listen for open-login and open-create-account events (from auth sheet switching)
-    document.addEventListener('open-login', () => {
-      const loginSheet = /** @type {any} */ (document.querySelector('login-sheet'));
-      if (loginSheet && typeof loginSheet.open === 'function') loginSheet.open();
-    });
-    document.addEventListener('open-create-account', () => {
-      const createSheet = /** @type {any} */ (document.querySelector('create-account-sheet'));
-      if (createSheet && typeof createSheet.open === 'function') createSheet.open();
-    });
+      // Listen for auth changes to re-render the account tab
+      document.addEventListener('auth-changed', () => {
+        this.#renderAccountTab();
+      });
+
+      // Listen for sync status changes to refresh the Data & Sync row
+      document.addEventListener('sync-status-changed', () => {
+        this.#renderSyncStatus();
+      });
+
+      // Listen for open-login and open-create-account events (from auth sheet switching)
+      document.addEventListener('open-login', () => {
+        const loginSheet = /** @type {any} */ (document.querySelector('login-sheet'));
+        if (loginSheet && typeof loginSheet.open === 'function') loginSheet.open();
+      });
+      document.addEventListener('open-create-account', () => {
+        const createSheet = /** @type {any} */ (document.querySelector('create-account-sheet'));
+        if (createSheet && typeof createSheet.open === 'function') createSheet.open();
+      });
+
+      // Listen for language changes to re-render
+      document.addEventListener('language-changed', () => {
+        this.innerHTML = '';
+        this.connectedCallback();
+      });
+    }
 
     // Wire language toggle buttons
     this.querySelectorAll('.settings-lang-btn').forEach((btn) => {
@@ -332,14 +364,8 @@ export class SettingsDrawer extends HTMLElement {
     }
     // Note: The 'open-settings' listener is registered in app.js, not here.
     // Adding it here would cause duplicate registrations over time (especially
-    // when re-rendered via the language-changed handler below), leading to
+    // when re-rendered via the language-changed handler above), leading to
     // phantom overlay entries that block navigation clicks.
-
-    // Listen for language changes to re-render
-    document.addEventListener('language-changed', () => {
-      this.innerHTML = '';
-      this.connectedCallback();
-    });
   }
 
   /**
@@ -380,16 +406,23 @@ export class SettingsDrawer extends HTMLElement {
           </div>
         </section>
         <section>
+          <h3 class="settings-section__heading">Workspace</h3>
+          <div class="settings-section__card">
+            <div class="settings-row">
+              <span class="settings-row__label">Workspace ID</span>
+              <span class="settings-row__value" style="font-family: monospace; font-size: 0.75rem; opacity: 0.7;">${this.#escapeHtml(user.id || 'N/A')}</span>
+            </div>
+          </div>
+        </section>
+        <section>
           <h3 class="settings-section__heading">${STRINGS.auth.loggedIn.dataSync}</h3>
           <div class="settings-section__card">
             <div class="auth-toggle-placeholder">
               <div class="auth-toggle-placeholder__left">
-                <span class="auth-toggle-placeholder__icon"><span class="material-symbols-outlined">cloud_done</span></span>
+                <span class="auth-toggle-placeholder__icon"><span class="material-symbols-outlined" id="settings-sync-icon">cloud_done</span></span>
                 <span class="auth-toggle-placeholder__label">${STRINGS.auth.loggedIn.cloudSync}</span>
               </div>
-              <div class="auth-toggle-placeholder__toggle">
-                <div class="auth-toggle-placeholder__toggle-dot" style="transform: translateX(20px); background: var(--color-primary);"></div>
-              </div>
+              <span class="auth-toggle-placeholder__label" id="settings-sync-status">${STRINGS.sync.synced}</span>
             </div>
           </div>
         </section>
@@ -541,33 +574,32 @@ export class SettingsDrawer extends HTMLElement {
         btn.classList.add('settings-lang-btn--active');
       }
     });
+
+    this.#renderSyncStatus();
+  }
+
+  /**
+   * Show the live sync status in the Data & Sync row.
+   * Business Logic: The status changes far more often than the rest of the tab,
+   * so only the cloud icon and its label are rewritten — the drawer keeps its
+   * scroll position and focus while a download runs.
+   * @returns {void}
+   */
+  #renderSyncStatus() {
+    const status = getSyncStatus();
+    const icon = this.querySelector('#settings-sync-icon');
+    if (icon) icon.textContent = SYNC_STATUS_ICON[status] || 'cloud_off';
+    const label = this.querySelector('#settings-sync-status');
+    if (label) label.textContent = STRINGS.sync[status] || '';
   }
 
   /** @returns {Promise<void>} */
   async #handleResetDefaults() {
     if (!confirm(STRINGS.settings.resetConfirm)) return;
     try {
-      const { db } = await import('../db.js');
-      const { seedCategories } = await import('../store/categories.store.js');
-      const { seedRecipeCategories } = await import('../store/recipe-categories.store.js');
-      const { seedItems } = await import('../store/items.store.js');
-      const { refreshCategoryCache } = await import('../store/categories.store.js');
+      const { resetAllData, refreshCategoryCache } = await import('../store.js');
 
-      await db.items.clear();
-      await db.categories.clear();
-      await db.recipeCategories.clear();
-      await db.units?.clear();
-      await db.recipes.clear();
-      await db.recipeIngredients.clear();
-      await db.groceryLists.clear();
-      await db.groceryItems.clear();
-      await db.mealPlans.clear();
-      await db.storeLayouts.clear();
-      await db.settings.clear();
-
-      await seedCategories();
-      await seedRecipeCategories();
-      await seedItems();
+      await resetAllData();
       await refreshCategoryCache();
       await this.#loadData();
       document.dispatchEvent(new CustomEvent('categories-changed'));

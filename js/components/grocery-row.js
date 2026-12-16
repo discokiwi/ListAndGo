@@ -1,7 +1,6 @@
 // @ts-check
-import { escapeHtml, formatQty } from '../utils/dom-utils.js';
-import { getCategoryColor } from '../store/categories.store.js';
-import './quantity-stepper.js';
+import { escapeHtml } from '../utils/dom-utils.js';
+import { getCategoryColor } from '../store.js';
 
 /**
  * Grocery Row Web Component — single item row in the grocery list.
@@ -11,12 +10,12 @@ import './quantity-stepper.js';
  * The recipe badge shows the name of the first recipe that sourced this item,
  * resolved via a Dexie query on sourceRecipeIds.
  * Supports Edit Mode: on long press emits 'item-long-press' to trigger
- * edit mode at the list level. In edit mode, the checkbox is replaced by a
- * reusable <quantity-stepper> component and delete button.
+ * edit mode at the list level. In edit mode, the checkbox is replaced by an
+ * editable quantity text field and a delete button.
  * @augments {HTMLElement}
  */
 export class GroceryRow extends HTMLElement {
-  /** @type {import("../store/grocery.store.js").GroceryItem | null} */
+  /** @type {import("../store.js").GroceryItem | null} */
   _item = null;
 
   /** @type {boolean} */
@@ -35,7 +34,7 @@ export class GroceryRow extends HTMLElement {
 
   /**
    * Set the item data and re-render.
-   * @param {import("../store/grocery.store.js").GroceryItem} item
+   * @param {import("../store.js").GroceryItem} item
    */
   set item(item) {
     this._item = item;
@@ -46,7 +45,7 @@ export class GroceryRow extends HTMLElement {
   }
 
   /**
-   * @returns {import("../store/grocery.store.js").GroceryItem | null}
+   * @returns {import("../store.js").GroceryItem | null}
    */
   get item() {
     return this._item;
@@ -95,8 +94,8 @@ export class GroceryRow extends HTMLElement {
     if (recipeIds.length === 0) return;
 
     try {
-      const { db } = await import('../db.js');
-      const recipe = await db.recipes.get(recipeIds[0]);
+      const { getRecipeById } = await import('../store.js');
+      const recipe = await getRecipeById(recipeIds[0]);
       if (recipe) {
         this._recipeLabel = recipe.title;
       } else {
@@ -139,7 +138,6 @@ export class GroceryRow extends HTMLElement {
 
     // Determine category accent color (left border)
     const categoryColor = getCategoryColor(item.categoryId || '');
-    const unitLabel = item.unit || '';
 
     this.innerHTML = `
       <div class="gr-row" style="--accent-color: ${categoryColor}" data-item-id="${item.id}">
@@ -148,7 +146,7 @@ export class GroceryRow extends HTMLElement {
             <span class="gr-row__name">${escapeHtml(item.name)}</span>
           </div>
           <div class="gr-row__info-bottom">
-            <span class="gr-row__qty">${formatQty(item.qty, unitLabel)}</span>
+            <span class="gr-row__qty">${escapeHtml(item.qty || '')}</span>
             ${hasRecipe ? `<span class="gr-row__recipe-link">
               <svg viewBox="0 0 24 24"><path d="M8.1 13.34l2.83-2.83L3.91 3.5c-1.56 1.56-1.56 4.09 0 5.66l4.19 4.18zm6.78-1.81c1.53.71 3.68.21 5.27-1.38 1.91-1.91 2.28-4.65.81-6.12-1.46-1.46-4.2-1.1-6.12.81-1.59 1.59-2.09 3.74-1.38 5.27L3.7 19.87l1.41 1.41L12 14.41l6.88 6.88 1.41-1.41L13.41 13l1.47-1.47z"/></svg>
               Recipe</span>` : ''}
@@ -160,10 +158,9 @@ export class GroceryRow extends HTMLElement {
             <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
           </button>
         </div>
-        <!-- Edit mode controls (quantity-stepper + delete) -->
+        <!-- Edit mode controls (editable quantity text + delete) -->
         <div class="gr-row__edit-controls" style="display:none">
-          <quantity-stepper class="gr-row__stepper" value="${item.qty}" min="1" max="99">
-          </quantity-stepper>
+          <input class="gr-row__qty-input" type="text" value="${escapeHtml(item.qty || '')}" aria-label="Quantity" autocomplete="off" />
           <button class="gr-row__delete-btn" aria-label="Delete item">
             <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
           </button>
@@ -236,13 +233,11 @@ export class GroceryRow extends HTMLElement {
       });
     }
 
-    // Listen for stepper changes on the quantity-stepper component
-    const stepper = this.querySelector('.gr-row__stepper');
-    if (stepper) {
-      stepper.addEventListener('stepper-change', (e) => {
-        e.stopPropagation();
-        const detail = /** @type {CustomEvent} */ (e).detail;
-        this._handleStepperChange(detail.value);
+    // Listen for edits to the quantity text field (edit mode only)
+    const qtyInput = /** @type {HTMLInputElement | null} */ (this.querySelector('.gr-row__qty-input'));
+    if (qtyInput) {
+      qtyInput.addEventListener('change', () => {
+        this._handleQtyInputChange(qtyInput.value);
       });
     }
 
@@ -260,15 +255,15 @@ export class GroceryRow extends HTMLElement {
 
   /**
    * Handle pointer down for long-press detection on the row body.
-   * Business Logic: If not already in edit mode and the target is NOT a button
-   * (checkbox, stepper, delete, etc.), starts a 500ms timer. When the timer
+   * Business Logic: If not already in edit mode and the target is NOT a control
+   * (checkbox, quantity field, delete, etc.), starts a 500ms timer. When the timer
    * fires, dispatches 'item-long-press' to trigger edit mode at the list level.
    * The timer is cancelled on release/move.
    * @param {Event} e - Mouse or touch event.
    */
   _onRowPointerDown(e) {
     if (this._editMode) return;
-    if (e.target && /** @type {HTMLElement} */ (e.target).closest('button')) return;
+    if (e.target && /** @type {HTMLElement} */ (e.target).closest('button, input')) return;
 
     this._pressTimer = window.setTimeout(() => {
       this.dispatchEvent(new CustomEvent('item-long-press', {
@@ -309,26 +304,26 @@ export class GroceryRow extends HTMLElement {
   }
 
   /**
-   * Handle quantity-stepper value change.
-   * Business Logic: Called when the <quantity-stepper> component fires a
-   * 'stepper-change' event. Updates the in-memory item data and dispatches
-   * 'item-qty-change' so the parent list can update Dexie.
-   * @param {number} newQty - The new quantity value from the stepper.
+   * Handle an edit of the quantity text field.
+   * Business Logic: Quantities are display text (e.g. "300 gram + 1 tbsp"), so
+   * the shopper edits the text itself; the row updates its label immediately
+   * and dispatches 'item-qty-change' so the parent list persists the new text.
+   * @param {string} newQty - The new quantity text from the input.
    */
-  _handleStepperChange(newQty) {
+  _handleQtyInputChange(newQty) {
     if (!this._item) return;
-    this._item.qty = newQty;
+    const nextQty = newQty.trim();
+    this._item.qty = nextQty;
 
     // Update the small qty label in the info section
     const qtyEl = this.querySelector('.gr-row__qty');
     if (qtyEl) {
-      const unitLabel = this._item.unit || '';
-      qtyEl.textContent = formatQty(newQty, unitLabel);
+      qtyEl.textContent = nextQty;
     }
 
     this.dispatchEvent(new CustomEvent('item-qty-change', {
       bubbles: true,
-      detail: { id: this._item.id, qty: newQty },
+      detail: { id: this._item.id, qty: nextQty },
     }));
   }
 }

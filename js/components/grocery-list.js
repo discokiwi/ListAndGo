@@ -1,9 +1,8 @@
 // @ts-check
-/* global Dexie -- loaded via CDN <script> tag in index.html */
 import { escapeHtml } from '../utils/dom-utils.js';
-import { getCategoryName, getAllCategories } from '../store/categories.store.js';
-import { getEssentialItems } from '../store/items.store.js';
-import { groceryCache } from '../store/grocery.store.js';
+import { getCategoryName, getAllCategories } from '../store.js';
+import { getEssentialItems } from '../store.js';
+import { groceryCache } from '../store.js';
 import { STRINGS, t } from '../strings/i18n.js';
 import './search-autocomplete.js';
 import './confirm-dialog.js';
@@ -24,14 +23,14 @@ import './content-dialog.js';
  * category sections; checked items move to a COMPLETED section at the bottom.
  * Supports Edit Mode: On long press of any item row, the list enters edit mode.
  * In edit mode, a blur overlay covers the screen background, and each row's
- * checkbox is replaced by a stepper and delete button. Clicking the overlay
- * exits edit mode.
+ * checkbox is replaced by an editable quantity field and a delete button.
+ * Clicking the overlay exits edit mode.
  * @augments {HTMLElement}
  */
 export class GroceryList extends HTMLElement {
   /** @type {string | null} */
   _activeListId = null;
-  /** @type {import("../store/grocery.store.js").GroceryItem[]} */
+  /** @type {import("../store.js").GroceryItem[]} */
   _items = [];
   /** @type {{ unsubscribe: () => void } | null} */
   _liveSubscription = null;
@@ -289,18 +288,18 @@ export class GroceryList extends HTMLElement {
     if (!this._activeListId) return;
 
     try {
-      const { getItemById } = await import('../store/items.store.js');
+      const { getItemById } = await import('../store.js');
       const item = await getItemById(itemId);
       if (!item) return;
 
-      const { addGroceryItem } = await import('../store/grocery.store.js');
+      const { addGroceryItem } = await import('../store.js');
       await addGroceryItem(
         this._activeListId,
         item.id,
         item.name,
         item.categoryId || 'other',
         item.defaultQty || 1,
-        item.unitId || 'pcs',
+        item.unit || 'pcs',
       );
 
       const snackbar = this._getSnackbar();
@@ -368,14 +367,15 @@ export class GroceryList extends HTMLElement {
   }
 
   /**
-   * Start a live query that re-renders the list whenever Dexie data changes.
-   * Business Logic: Gets the active list, fetches items, and sets up a Dexie
-   * liveQuery for reactive updates. Updates the shared store cache after every
-   * fetch so components can render synchronously from cache on re-connect.
+   * Load the active list and subscribe to store changes for reactive renders.
+   * Business Logic: Gets the active list, fetches items from the in-memory store
+   * and subscribes to the store pub/sub bus (replacing Dexie liveQuery). Updates
+   * the shared cache after every fetch so components render synchronously from
+   * cache on re-connect.
    * @returns {Promise<void>}
    */
   async _startReactiveRender() {
-    const { getOrCreateActiveList, getGroceryItems } = await import('../store/grocery.store.js');
+    const { getOrCreateActiveList, getGroceryItems, subscribe } = await import('../store.js');
 
     try {
       const list = await getOrCreateActiveList();
@@ -396,25 +396,19 @@ export class GroceryList extends HTMLElement {
 
     this._render();
 
-    // Set up Dexie liveQuery for reactive updates
-    try {
-      /** @param {import("../store/grocery.store.js").GroceryItem[]} items */
-      const onNext = (items) => {
-        this._items = items;
-        groceryCache.items = items;
-        this._render();
-      };
-      /** @param {Error} err */
-      const onError = (err) => {
-        console.error('Live query error:', err);
-      };
-      // @ts-ignore -- Dexie global
-      const subscription = Dexie.liveQuery(() => getGroceryItems(/** @type {string} */ (this._activeListId)))
-        .subscribe({ next: onNext, error: onError });
-      this._liveSubscription = /** @type {{ unsubscribe: () => void }} */ (subscription);
-    } catch (err) {
-      console.warn('liveQuery not available, using fallback:', err);
-    }
+    // Subscribe to grocery item changes — re-fetch from the store on every write.
+    const unsubscribe = subscribe('groceryItems', () => {
+      getGroceryItems(/** @type {string} */ (this._activeListId))
+        .then((items) => {
+          this._items = items;
+          groceryCache.items = items;
+          this._render();
+        })
+        .catch((err) => {
+          console.error('Grocery list refresh failed:', err);
+        });
+    });
+    this._liveSubscription = { unsubscribe };
   }
 
   /**
@@ -441,9 +435,9 @@ export class GroceryList extends HTMLElement {
     }
 
     // Separate unchecked and checked items
-    /** @type {import("../store/grocery.store.js").GroceryItem[]} */
+    /** @type {import("../store.js").GroceryItem[]} */
     const unchecked = [];
-    /** @type {import("../store/grocery.store.js").GroceryItem[]} */
+    /** @type {import("../store.js").GroceryItem[]} */
     const checked = [];
 
     for (const item of this._items) {
@@ -455,7 +449,7 @@ export class GroceryList extends HTMLElement {
     }
 
     // Group unchecked items by category
-    /** @type {Map<string, import("../store/grocery.store.js").GroceryItem[]>} */
+    /** @type {Map<string, import("../store.js").GroceryItem[]>} */
     const groups = new Map();
     for (const item of unchecked) {
       const cat = item.categoryId || 'other';
@@ -521,7 +515,7 @@ export class GroceryList extends HTMLElement {
   /**
    * Build a single category section as a <details> element.
    * @param {string} categoryId - The category identifier.
-   * @param {import("../store/grocery.store.js").GroceryItem[]} items - Items in this category.
+   * @param {import("../store.js").GroceryItem[]} items - Items in this category.
    * @param {boolean} isCompleted - Whether this is the COMPLETED section.
    * @returns {string} HTML string for the section.
    */
@@ -556,7 +550,7 @@ export class GroceryList extends HTMLElement {
   /**
    * Replace placeholder divs with actual <grocery-row> web components.
    * @param {HTMLElement} container - The container element.
-   * @param {import("../store/grocery.store.js").GroceryItem[]} items - Item data.
+   * @param {import("../store.js").GroceryItem[]} items - Item data.
    * @param {boolean} _isCompleted - Whether these are completed items.
    */
   _upgradeRowsToComponents(container, items, _isCompleted) {
@@ -615,11 +609,11 @@ export class GroceryList extends HTMLElement {
           <label class="essentials-item" data-item-id="${item.id}"
                data-name="${escapeHtml(item.name)}"
                data-category="${escapeHtml(item.categoryId)}"
-               data-unit="${escapeHtml(item.unitId)}"
+               data-unit="${escapeHtml(item.unit)}"
                data-qty="${item.defaultQty}">
             <div class="essentials-item__info">
               <span class="essentials-item__name">${escapeHtml(item.name)}</span>
-              <span class="essentials-item__meta">${escapeHtml(getCategoryName(item.categoryId))} • ${item.defaultQty} ${item.unitId}</span>
+              <span class="essentials-item__meta">${escapeHtml(getCategoryName(item.categoryId))} • ${item.defaultQty} ${item.unit}</span>
             </div>
             <div class="essentials-item__check-wrapper">
               <input type="checkbox" class="essentials-item__checkbox" checked aria-label="${t(STRINGS.grocery.addSelected)} ${escapeHtml(item.name)}">
@@ -684,21 +678,27 @@ export class GroceryList extends HTMLElement {
           return checkbox && checkbox.checked;
         });
 
-      if (checkedItems.length > 0 && this._activeListId) {
-        const { addGroceryItem } = await import('../store/grocery.store.js');
-        for (const itemEl of checkedItems) {
-          const itemId = itemEl.getAttribute('data-item-id') || '';
-          const name = itemEl.getAttribute('data-name') || '';
-          const categoryId = itemEl.getAttribute('data-category') || '';
-          const unit = itemEl.getAttribute('data-unit') || '';
-          const qty = parseFloat(itemEl.getAttribute('data-qty') || '1');
-          await addGroceryItem(
-            /** @type {string} */ (this._activeListId),
-            itemId, name, categoryId, qty, unit,
-          );
+      try {
+        if (checkedItems.length > 0 && this._activeListId) {
+          const { addGroceryItem } = await import('../store.js');
+          for (const itemEl of checkedItems) {
+            const itemId = itemEl.getAttribute('data-item-id') || '';
+            const name = itemEl.getAttribute('data-name') || '';
+            const categoryId = itemEl.getAttribute('data-category') || '';
+            const unit = itemEl.getAttribute('data-unit') || '';
+            const qty = parseFloat(itemEl.getAttribute('data-qty') || '1');
+            await addGroceryItem(
+              /** @type {string} */ (this._activeListId),
+              itemId, name, categoryId, qty, unit,
+            );
+          }
         }
+      } catch (err) {
+        // The store already rolled the failed lines back and announced "Not saved".
+        console.error('Failed to add essentials to grocery list:', err);
+      } finally {
+        dialog.hide();
       }
-      dialog.hide();
     });
 
     return dialog;
@@ -720,7 +720,7 @@ export class GroceryList extends HTMLElement {
     if (!this._activeListId) return;
 
     try {
-      const { addGroceryItem } = await import('../store/grocery.store.js');
+      const { addGroceryItem } = await import('../store.js');
       await addGroceryItem(
         this._activeListId, detail.itemId, detail.name,
         detail.categoryId, detail.qty, detail.unit,
@@ -740,7 +740,7 @@ export class GroceryList extends HTMLElement {
    */
   async _handleItemChecked(detail) {
     try {
-      const { toggleChecked } = await import('../store/grocery.store.js');
+      const { toggleChecked } = await import('../store.js');
       await toggleChecked(detail.id, detail.isChecked);
     } catch (err) {
       console.error('Failed to toggle checked state:', err);
@@ -758,11 +758,11 @@ export class GroceryList extends HTMLElement {
     // Capture a shallow copy before the async delete to protect against
     // _items being mutated by the liveQuery callback during the delete
     const sourceItem = this._items.find((item) => item.id === detail.id);
-    /** @type {import("../store/grocery.store.js").GroceryItem | null} */
+    /** @type {import("../store.js").GroceryItem | null} */
     const deletedItem = sourceItem ? { ...sourceItem } : null;
 
     try {
-      const { removeItem } = await import('../store/grocery.store.js');
+      const { removeItem } = await import('../store.js');
       await removeItem(detail.id);
     } catch (err) {
       console.error('Failed to remove item:', err);
@@ -775,21 +775,14 @@ export class GroceryList extends HTMLElement {
     if (deletedItem) {
       /**
        * Re-add the deleted item to the grocery list after undo.
-       * Business Logic: Uses the captured deletedItem data to re-insert
-       * the item into Dexie via addGroceryItem, then shows confirmation.
+       * Business Logic: Restores the captured line verbatim (quantity text and
+       * checked state) so undo never re-formats or merges the quantity.
        * @returns {Promise<void>}
        */
       const handleUndo = async () => {
         try {
-          const { addGroceryItem } = await import('../store/grocery.store.js');
-          await addGroceryItem(
-            /** @type {string} */ (this._activeListId),
-            deletedItem.itemId,
-            deletedItem.name,
-            deletedItem.categoryId || 'other',
-            deletedItem.qty,
-            deletedItem.unit,
-          );
+          const { restoreGroceryItem } = await import('../store.js');
+          await restoreGroceryItem(deletedItem);
           snackbar.show(t(STRINGS.grocery.restored, { name: deletedItem.name }));
         } catch (err) {
           console.error('Failed to restore item:', err);
@@ -805,12 +798,12 @@ export class GroceryList extends HTMLElement {
   }
 
   /**
-   * Handle item quantity change event from a grocery-row.
-   * @param {{ id: string, qty: number }} detail
+   * Handle an edited quantity text from a grocery-row.
+   * @param {{ id: string, qty: string }} detail
    */
   async _handleItemQtyChange(detail) {
     try {
-      const { updateQty } = await import('../store/grocery.store.js');
+      const { updateQty } = await import('../store.js');
       await updateQty(detail.id, detail.qty);
     } catch (err) {
       console.error('Failed to update item quantity:', err);
@@ -844,7 +837,7 @@ export class GroceryList extends HTMLElement {
       // One-time event listener for confirm
       confirmDlg.addEventListener('dialog-confirm', async () => {
         try {
-          const { clearAllItems } = await import('../store/grocery.store.js');
+          const { clearAllItems } = await import('../store.js');
           await clearAllItems(/** @type {string} */ (this._activeListId));
         } catch (err) {
           console.error('Failed to clear items:', err);
