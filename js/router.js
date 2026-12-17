@@ -8,6 +8,7 @@
  */
 
 import { isAnyOverlayOpen } from './overlay-manager.js';
+import { isLoggedIn } from './store.js';
 
 /**
  * Route map: hash → component tag name.
@@ -137,6 +138,10 @@ function navigate() {
   // Guard: do not navigate if any overlay is open
   if (isAnyOverlayOpen()) return;
 
+  // Guard: while logged out the auth screen owns the viewport. Refusing here
+  // keeps pages (and their data writes) from mounting behind the gate.
+  if (!isLoggedIn()) return;
+
   /** @type {string} */
   const route = getRoute();
 
@@ -164,12 +169,39 @@ function navigate() {
 // ---- Initialize ----
 
 /**
+ * Empty the router view and drop cached page instances.
+ * Business Logic: Logout clears the previous family's data, so cached components
+ * (and the active list id they hold) must not survive into the next session.
+ * The next login mounts fresh instances from the gate's 'auth-changed' handler.
+ * @returns {void}
+ */
+function resetRouterView() {
+  const view = document.getElementById('router-view');
+  if (view) view.innerHTML = '';
+  for (const key of Object.keys(componentCache)) {
+    componentCache[key] = null;
+  }
+  updateActiveNav('');
+}
+
+/**
  * Start the router by listening to hash changes.
+ * Business Logic: Also listens to 'auth-changed' so the route is resolved as
+ * soon as a session appears (login) and cleared when it ends (logout). While
+ * logged out, navigate() is a no-op and the auth screen stays in charge.
  * @returns {void}
  */
 export function initRouter() {
   // Listen for hash changes
   window.addEventListener('hashchange', navigate);
+  // Mount or clear pages when the session starts or ends
+  document.addEventListener('auth-changed', () => {
+    if (isLoggedIn()) {
+      navigate();
+    } else {
+      resetRouterView();
+    }
+  });
   // Initial navigation
   navigate();
 }
@@ -182,6 +214,9 @@ export function initRouter() {
 export function goTo(route) {
   // Guard: do not navigate if any overlay is open
   if (isAnyOverlayOpen()) return;
+
+  // Guard: logged-out visitors only see the auth screen
+  if (!isLoggedIn()) return;
 
   if (route in ROUTE_MAP) {
     location.hash = `#/${route}`;

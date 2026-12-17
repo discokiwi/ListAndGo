@@ -59,7 +59,6 @@ const STRINGS_EN = {
       welcome: "Welcome to List&GO",
       subtitle: "Sign in to sync your kitchen across devices.",
       createAccount: "CREATE ACCOUNT",
-      login: "LOG IN",
     },
     loginSheet: {
       title: "Log In",

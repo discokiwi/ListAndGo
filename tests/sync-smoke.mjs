@@ -141,35 +141,74 @@ globalThis.PocketBase = class {
 };
 
 /* ---------------------------------- test ---------------------------------- */
+// Plant a local-only record from an older build to prove that a logged-out
+// device keeps stray records locally but never uploads them on login.
+localStorage.setItem('listandgo:v2:schema', '3');
+localStorage.setItem(
+  'listandgo:v2:items',
+  JSON.stringify([
+    {
+      id: 'local-ghost', owner: '', name: 'Ghost Item', categoryId: '',
+      unit: 'stuks', defaultQty: 1, isEssential: false, isMultiUse: false,
+    },
+  ]),
+);
+
 const store = await import(new URL('../js/store.js', import.meta.url).href);
 const step = (title) => console.log(`\n- ${title}`);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const serverRowCount = () => [...server.collections.values()].reduce((sum, rows) => sum + rows.size, 0);
 
-step('guest boot seeds defaults without touching the server');
+step('logged-out boot: no seeding, no server calls, planted cache stays local');
 await store.initStore();
-assert.equal(server.collections.size, 0, 'guest boot must not call PocketBase');
-assert.ok((await store.getAllCategories()).length > 0, 'categories seeded');
+assert.equal(server.collections.size, 0, 'boot must not call PocketBase');
+assert.equal((await store.getAllCategories()).length, 0, 'no default categories seeded');
+assert.equal((await store.getAllRecipeCategories()).length, 0, 'no default recipe categories seeded');
+assert.equal((await store.getAllRecipes()).length, 0, 'no default recipes seeded');
+const plantedItems = await store.getAllItems();
+assert.equal(plantedItems.length, 1, 'only the planted cached item is in memory');
+assert.equal(plantedItems[0].id, 'local-ghost', 'planted record is readable');
 
-step('guest creates list + item, then logs in: records are uploaded');
-const list = await store.getOrCreateActiveList();
-const itemId = await store.addItem({
-  name: 'Milk', categoryId: 'cat-1', unit: 'liter', defaultQty: 1, isEssential: false, isMultiUse: false,
-});
-const lineId = await store.addGroceryItem(list.id, itemId, 'Milk', 'cat-1', 1, 'liter');
-assert.equal(server.collections.size, 0, 'guest writes stay local');
+step('logged-out mutators reject and never touch the server');
+await assert.rejects(() => store.getOrCreateActiveList(), /Not logged in/);
+await assert.rejects(() => store.addCategory('Produce', '#2D6A4F'), /Not logged in/);
+await assert.rejects(() => store.addRecipeCategory('Dinner'), /Not logged in/);
+await assert.rejects(() => store.addItem({
+  name: 'Milk', categoryId: '', unit: 'liter', defaultQty: 1, isEssential: false, isMultiUse: false,
+}), /Not logged in/);
+await assert.rejects(() => store.addRecipe({ title: 'Soup' }), /Not logged in/);
+await assert.rejects(() => store.resetAllData(), /Not logged in/);
+await assert.rejects(() => store.restoreFromDexieBackup(), /Not logged in/);
+assert.equal(server.collections.size, 0, 'rejected writes never reached PocketBase');
+assert.equal((await store.getAllItems()).length, 1, 'local cache unchanged after rejected writes');
 
+step('login: empty account stays empty, planted local records are not uploaded');
 authState.token = 'token';
 authState.model = { id: 'user-1', email: 'family@example.com', name: 'Family' };
 await store.startSync();
 
 assert.ok(realtimeState.subs.includes('PB_CONNECT'), 'PB_CONNECT subscribed');
 assert.ok(realtimeState.subs.includes('grocery_items/*'), 'collection topic subscribed');
-const uploadedLine = rowsOf('grocery_items').get(lineId);
-assert.ok(uploadedLine, 'guest grocery line uploaded on login');
-assert.equal(uploadedLine.owner, 'user-1', 'uploaded line carries the user id');
-assert.ok(rowsOf('items_library').has(itemId), 'guest item uploaded on login');
-assert.ok(rowsOf('categories').size >= 11, 'seeded categories uploaded');
+assert.equal(serverRowCount(), 0, 'nothing from the local cache was uploaded');
+assert.equal((await store.getAllItems()).length, 0, 'server-empty collection replaced the planted cache');
+assert.equal((await store.getAllCategories()).length, 0, 'new account has no categories');
+assert.equal((await store.getAllRecipes()).length, 0, 'new account has no recipes');
+assert.equal((await store.getAllMealPlans()).length, 0, 'new account has no meal plan');
 assert.equal(store.getSyncStatus(), 'synced');
+
+step('logged-in creates sync to the server with owner = user-1');
+const categoryId = await store.addCategory('Produce', '#2D6A4F');
+const itemId = await store.addItem({
+  name: 'Milk', categoryId, unit: 'liter', defaultQty: 1, isEssential: false, isMultiUse: false,
+});
+const list = await store.getOrCreateActiveList();
+const lineId = await store.addGroceryItem(list.id, itemId, 'Milk', categoryId, 1, 'liter');
+assert.equal(rowsOf('categories').get(categoryId)?.owner, 'user-1', 'category synced with owner');
+assert.equal(rowsOf('items_library').get(itemId)?.owner, 'user-1', 'item synced with owner');
+assert.equal(rowsOf('grocery_lists').get(list.id)?.owner, 'user-1', 'list synced with owner');
+const uploadedLine = rowsOf('grocery_items').get(lineId);
+assert.ok(uploadedLine, 'grocery line synced to the server');
+assert.equal(uploadedLine.owner, 'user-1', 'uploaded line carries the user id');
 
 step('offline check-off is kept locally and queued');
 server.online = false;
@@ -241,13 +280,15 @@ await store.startSync();
 assert.equal((await store.getGroceryItems(list.id)).some((i) => i.id === lineId), false,
   'line removed locally after the server list replaced it');
 
-step('logout clears the queue and closes the realtime stream');
+step('logout clears local data, closes realtime and blocks writes again');
 localStorage.setItem('listandgo:v2:check-queue', JSON.stringify({ x: { isChecked: true, at: 'now' } }));
 store.logout();
 assert.equal(localStorage.getItem('listandgo:v2:check-queue'), null, 'queue cleared on logout');
 assert.equal(realtimeState.connected, false, 'realtime disconnected on logout');
 assert.equal(store.getSyncStatus(), 'offline');
 assert.equal((await store.getAllCategories()).length, 0, 'memory cleared on logout');
+assert.equal((await store.getAllItems()).length, 0, 'items cleared on logout');
+await assert.rejects(() => store.getOrCreateActiveList(), /Not logged in/, 'writes rejected after logout');
 
 console.log('\nAll sync smoke checks passed.');
 /* eslint-enable jsdoc/require-jsdoc -- end of the test stub section */

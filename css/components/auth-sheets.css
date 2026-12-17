@@ -1,7 +1,38 @@
 /* =============================================
    List&GO — Auth Sheets (Login & Create Account)
-   Form styles for bottom-sheet auth dialogs
+   Form styles shared by the blocking <auth-screen> gate
    ============================================= */
+
+/* ---- Blocking Auth Screen (logged-out gate) ---- */
+auth-screen[hidden] {
+  display: none;
+}
+
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 900; /* above the settings drawer (200), below the snackbar (1000) */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-gutter);
+  padding-top: calc(var(--spacing-gutter) + env(safe-area-inset-top));
+  padding-bottom: calc(var(--spacing-gutter) + env(safe-area-inset-bottom));
+  background: var(--color-surface);
+  overflow-y: auto;
+}
+
+.auth-screen__card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-gutter);
+  padding: var(--spacing-gutter);
+  background: var(--color-surface-pure);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
 
 /* ---- Form Container ---- */
 .auth-form {

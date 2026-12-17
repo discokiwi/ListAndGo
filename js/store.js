@@ -1,12 +1,13 @@
 // @ts-check
 /**
  * Unified data layer for List&GO.
- * Business Logic: The single module allowed to touch IndexedDB (read-only import),
- * localStorage and PocketBase. All synced collections live in memory as Maps for
- * instant reads, search, autocomplete, sorting and joins. Each collection is
- * mirrored to localStorage so the app starts instantly and works offline.
- * IndexedDB (Dexie) is only read once for the one-time import and is never
- * modified, keeping it as a non-destructive offline backup.
+ * Business Logic: The single module allowed to touch IndexedDB (explicit recovery
+ * only), localStorage and PocketBase. All synced collections live in memory as
+ * Maps for instant reads, search, autocomplete, sorting and joins. Each collection
+ * is mirrored to localStorage so the app starts instantly and works offline.
+ * A brand-new account starts empty: the server is the only source of data and
+ * every write requires an authenticated session. IndexedDB (Dexie) is never
+ * modified and is only read by the explicit backup-restore path.
  * @module
  */
 
@@ -261,8 +262,6 @@ const mealPlansMap = new Map();
 
 /** Prefix for all localStorage cache keys owned by this module. */
 const CACHE_PREFIX = 'listandgo:v2:';
-/** Flag telling the store that the one-time import/seed already happened. */
-const INITIALIZED_KEY = `${CACHE_PREFIX}initialized`;
 /** Marker for the record shape of the cached collections (see migrateCachedCollections). */
 const SCHEMA_KEY = `${CACHE_PREFIX}schema`;
 /** Current cached shape: v3 dropped updatedAt, renamed unitId to unit, made qty display text. */
@@ -435,6 +434,21 @@ function getOwner() {
 }
 
 /**
+ * Reject a data mutation when no PocketBase session exists.
+ * Business Logic: Family data only exists on the server, so nothing may be
+ * created or changed while logged out — otherwise local records would have no
+ * owner and no place to sync to. Reads stay open so cached data can still be
+ * inspected behind the login screen.
+ * @returns {void}
+ * @throws {Error} When no valid auth session exists.
+ */
+function requireAuth() {
+  if (!isAuthenticated()) {
+    throw new Error('Not logged in');
+  }
+}
+
+/**
  * Return the values of a Map as a plain array.
  * Business Logic: Reads never hand out the live Map so callers cannot mutate
  * the store without going through a write API.
@@ -458,24 +472,6 @@ export const categoryCache = {
   byId: new Map(),
   byName: new Map(),
 };
-
-/**
- * The 11 default grocery categories with their palette colors.
- * @type {{ name: string, color: string }[]}
- */
-const DEFAULT_CATEGORIES = [
-  { name: 'Groenten & Fruit', color: '#2D6A4F' },
-  { name: 'Beenhouwerij', color: '#BC4749' },
-  { name: 'Zuivel', color: '#4895EF' },
-  { name: 'Brood / Ontbijt', color: '#D4A373' },
-  { name: 'Snacks', color: '#FB8B24' },
-  { name: 'Droge Voeding', color: '#FFBE0B' },
-  { name: 'Conserveren', color: '#7209B7' },
-  { name: 'Diepvries', color: '#4CC9F0' },
-  { name: 'Drank', color: '#F72585' },
-  { name: 'Non-food', color: '#7F5539' },
-  { name: 'Wijn', color: '#8338EC' },
-];
 
 /**
  * List categories sorted by store-layout order, then alphabetically.
@@ -537,37 +533,13 @@ export async function refreshCategoryCache() {
 }
 
 /**
- * Seed the default categories when the collection is empty.
- * @returns {Promise<void>} Resolves when seeding and cache refresh finish.
- */
-export async function seedCategories() {
-  if (categoriesMap.size === 0) {
-    const owner = getOwner();
-    DEFAULT_CATEGORIES.forEach((entry, index) => {
-      const id = crypto.randomUUID();
-      categoriesMap.set(id, {
-        id,
-        owner,
-        name: entry.name,
-        color: entry.color,
-        sortOrder: index,
-      });
-    });
-    persistCache('categories', categoriesMap);
-    await refreshCategoryCache();
-    notify('categories');
-    return;
-  }
-  await refreshCategoryCache();
-}
-
-/**
  * Add a new category at the end of the store layout.
  * @param {string} name - Display name.
  * @param {string} color - Hex color value.
  * @returns {Promise<string>} The new category UUID.
  */
 export async function addCategory(name, color) {
+  requireAuth();
   const maxOrder = listCategories().reduce(
     (max, cat) => Math.max(max, cat.sortOrder ?? -1),
     -1,
@@ -594,6 +566,7 @@ export async function addCategory(name, color) {
  * @returns {Promise<void>} Resolves when the new order is saved.
  */
 export async function updateCategoryOrder(orderedIds) {
+  requireAuth();
   /** @type {{ previous: Category, next: Category }[]} */
   const changes = [];
   orderedIds.forEach((id, index) => {
@@ -618,6 +591,7 @@ export async function updateCategoryOrder(orderedIds) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function updateCategory(id, changes) {
+  requireAuth();
   const cat = categoriesMap.get(id);
   if (!cat) return;
   /** @type {Category} */
@@ -636,24 +610,13 @@ export async function updateCategory(id, changes) {
  * @returns {Promise<void>} Resolves when the category is removed.
  */
 export async function deleteCategory(id) {
+  requireAuth();
   const cat = categoriesMap.get(id);
   if (!cat) return;
   categoriesMap.delete(id);
   await refreshCategoryCache();
   commit('categories', categoriesMap);
   await syncDelete('categories', cat);
-}
-
-/**
- * Reset all categories to the default seeded set.
- * Business Logic: Rebuilding the aisles locally would orphan every item that
- * points at the old category ids, so this stays a local rebuild and is never
- * pushed — the family's categories survive on the server until the next sync.
- * @returns {Promise<void>} Resolves when defaults are restored.
- */
-export async function resetCategories() {
-  categoriesMap.clear();
-  await seedCategories();
 }
 
 /**
@@ -721,25 +684,6 @@ export const recipeCategoryCache = {
 };
 
 /**
- * The 12 default recipe categories (meal-type labels).
- * @type {{ name: string }[]}
- */
-const DEFAULT_RECIPE_CATEGORIES = [
-  { name: 'Pasta' },
-  { name: 'Salad' },
-  { name: 'Soup' },
-  { name: 'Stir-fry' },
-  { name: 'Bake' },
-  { name: 'Breakfast' },
-  { name: 'Dessert' },
-  { name: 'Grill' },
-  { name: 'One-Pot' },
-  { name: 'Appetizer' },
-  { name: 'Side' },
-  { name: 'Quick' },
-];
-
-/**
  * List recipe categories alphabetically.
  * @returns {RecipeCategory[]} Sorted recipe categories.
  */
@@ -778,30 +722,12 @@ export async function refreshRecipeCategoryCache() {
 }
 
 /**
- * Seed the default recipe categories when the collection is empty.
- * @returns {Promise<void>} Resolves when seeding and cache refresh finish.
- */
-export async function seedRecipeCategories() {
-  if (recipeCategoriesMap.size === 0) {
-    const owner = getOwner();
-    DEFAULT_RECIPE_CATEGORIES.forEach((entry) => {
-      const id = crypto.randomUUID();
-      recipeCategoriesMap.set(id, { id, owner, name: entry.name });
-    });
-    persistCache('recipeCategories', recipeCategoriesMap);
-    await refreshRecipeCategoryCache();
-    notify('recipeCategories');
-    return;
-  }
-  await refreshRecipeCategoryCache();
-}
-
-/**
  * Add a new recipe category.
  * @param {string} name - Display name.
  * @returns {Promise<string>} The new recipe category UUID.
  */
 export async function addRecipeCategory(name) {
+  requireAuth();
   const id = crypto.randomUUID();
   /** @type {RecipeCategory} */
   const category = { id, owner: getOwner(), name };
@@ -819,6 +745,7 @@ export async function addRecipeCategory(name) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function updateRecipeCategory(id, name) {
+  requireAuth();
   const cat = recipeCategoriesMap.get(id);
   if (!cat) return;
   /** @type {RecipeCategory} */
@@ -835,6 +762,7 @@ export async function updateRecipeCategory(id, name) {
  * @returns {Promise<void>} Resolves when the category is removed.
  */
 export async function deleteRecipeCategory(id) {
+  requireAuth();
   const cat = recipeCategoriesMap.get(id);
   if (!cat) return;
   recipeCategoriesMap.delete(id);
@@ -910,6 +838,7 @@ export async function getEssentialItems() {
  * @returns {Promise<string>} The new item UUID.
  */
 export async function addItem(data) {
+  requireAuth();
   const id = crypto.randomUUID();
   /** @type {Item} */
   const item = {
@@ -934,6 +863,7 @@ export async function addItem(data) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function updateItem(item) {
+  requireAuth();
   const previous = itemsMap.get(item.id);
   if (!previous) return;
   /** @type {Item} */
@@ -953,6 +883,7 @@ export async function updateItem(item) {
  * @returns {Promise<void>} Resolves when the item is removed.
  */
 export async function deleteItem(id) {
+  requireAuth();
   const item = itemsMap.get(id);
   if (!item) return;
   itemsMap.delete(id);
@@ -970,77 +901,6 @@ export async function deleteItem(id) {
     await syncDelete('recipeIngredients', ingredient);
   }
   await syncDelete('items', item);
-}
-
-/**
- * Default item catalogue: [name, category name, unit, default qty, essential, multi-use].
- * @type {Array<[string, string, string, number, boolean, boolean]>}
- */
-const DEFAULT_ITEMS = [
-  ['Appel', 'Groenten & Fruit', 'stuks', 4, true, true],
-  ['Banaan', 'Groenten & Fruit', 'stuks', 6, true, true],
-  ['Wortel', 'Groenten & Fruit', 'kg', 1, false, true],
-  ['Sla', 'Groenten & Fruit', 'stuks', 1, false, false],
-  ['Tomaat', 'Groenten & Fruit', 'stuks', 6, false, true],
-  ['Ui', 'Groenten & Fruit', 'kg', 1, false, true],
-  ['Aardappel', 'Groenten & Fruit', 'kg', 2, false, true],
-  ['Knoflook', 'Groenten & Fruit', 'stuks', 3, false, true],
-  ['Melk', 'Zuivel', 'liter', 1, true, false],
-  ['Boter', 'Zuivel', 'stuks', 1, false, false],
-  ['Kaas', 'Zuivel', 'gram', 200, false, true],
-  ['Yoghurt', 'Zuivel', 'stuks', 4, false, false],
-  ['Eieren', 'Zuivel', 'stuks', 12, true, true],
-  ['Brood', 'Brood / Ontbijt', 'stuks', 1, true, false],
-  ['Croissant', 'Brood / Ontbijt', 'stuks', 4, false, false],
-  ['Kipfilet', 'Beenhouwerij', 'gram', 500, false, false],
-  ['Gehakt', 'Beenhouwerij', 'gram', 500, false, false],
-  ['Zalmfilet', 'Beenhouwerij', 'gram', 300, false, false],
-  ['Rijst', 'Droge Voeding', 'kg', 1, false, true],
-  ['Pasta', 'Droge Voeding', 'gram', 500, false, true],
-  ['Olijfolie', 'Droge Voeding', 'liter', 1, false, true],
-  ['Zout', 'Droge Voeding', 'stuks', 1, false, true],
-  ['Zwarte Peper', 'Droge Voeding', 'stuks', 1, false, true],
-  ['Tomaten in Blik', 'Conserveren', 'stuks', 2, false, true],
-  ['Diepvrieserwten', 'Diepvries', 'gram', 500, false, true],
-  ['Sinaasappelsap', 'Drank', 'liter', 1, false, false],
-  ['Koffie', 'Drank', 'stuks', 1, false, true],
-  ['Chips', 'Snacks', 'stuks', 1, false, false],
-  ['Tandpasta', 'Non-food', 'stuks', 1, false, false],
-  ['Hondenvoer', 'Non-food', 'kg', 2, false, false],
-];
-
-/**
- * Seed the default item catalogue when the library is empty.
- * Business Logic: Categories are seeded first so every default item gets a
- * valid category reference.
- * @returns {Promise<void>} Resolves when seeding finishes.
- */
-export async function seedItems() {
-  await seedCategories();
-  if (itemsMap.size > 0) return;
-
-  const owner = getOwner();
-  /** @type {Map<string, string>} */
-  const categoryIdByName = new Map();
-  for (const cat of categoriesMap.values()) {
-    categoryIdByName.set(cat.name, cat.id);
-  }
-
-  for (const [name, categoryName, unit, defaultQty, isEssential, isMultiUse] of DEFAULT_ITEMS) {
-    const id = crypto.randomUUID();
-    itemsMap.set(id, {
-      id,
-      owner,
-      name,
-      categoryId: categoryIdByName.get(categoryName) || '',
-      unit,
-      defaultQty,
-      isEssential,
-      isMultiUse,
-    });
-  }
-  persistCache('items', itemsMap);
-  notify('items');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1181,6 +1041,7 @@ export async function getFavouriteRecipes() {
  * @returns {Promise<string>} The new recipe UUID.
  */
 export async function addRecipe(input) {
+  requireAuth();
   const id = crypto.randomUUID();
   const owner = getOwner();
 
@@ -1239,6 +1100,7 @@ export async function addRecipe(input) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function updateRecipe(id, data) {
+  requireAuth();
   const recipe = recipesMap.get(id);
   if (!recipe) return;
   /** @type {Recipe} */
@@ -1265,6 +1127,7 @@ export async function updateRecipe(id, data) {
  * @returns {Promise<void>} Resolves when the list is replaced.
  */
 export async function replaceRecipeIngredients(recipeId, ingredients) {
+  requireAuth();
   const owner = getOwner();
 
   /** @type {RecipeIngredient[]} */
@@ -1308,6 +1171,7 @@ export async function replaceRecipeIngredients(recipeId, ingredients) {
  * @returns {Promise<void>} Resolves when the recipe is removed.
  */
 export async function deleteRecipe(id) {
+  requireAuth();
   const recipe = recipesMap.get(id);
   if (!recipe) return;
   recipesMap.delete(id);
@@ -1384,6 +1248,7 @@ function parseSourceIds(raw) {
  * @returns {Promise<GroceryList>} The active list.
  */
 export async function getOrCreateActiveList() {
+  requireAuth();
   for (const list of groceryListsMap.values()) {
     if (list.isActive) {
       groceryCache.listId = list.id;
@@ -1484,6 +1349,7 @@ function joinQtyText(existing, qty, unit) {
  * @returns {Promise<string>} The existing or new grocery item UUID.
  */
 export async function addGroceryItem(listId, itemId, name, categoryId, qty, unit, recipeId) {
+  requireAuth();
   /** @type {GroceryItem | undefined} */
   let existing;
   for (const item of groceryItemsMap.values()) {
@@ -1539,6 +1405,7 @@ export async function addGroceryItem(listId, itemId, name, categoryId, qty, unit
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function updateQty(id, qty) {
+  requireAuth();
   const item = groceryItemsMap.get(id);
   if (!item) return;
   /** @type {GroceryItem} */
@@ -1560,6 +1427,7 @@ export async function updateQty(id, qty) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function toggleChecked(id, isChecked) {
+  requireAuth();
   const item = groceryItemsMap.get(id);
   if (!item) return;
   const at = now();
@@ -1575,6 +1443,7 @@ export async function toggleChecked(id, isChecked) {
  * @returns {Promise<void>} Resolves when the line is removed.
  */
 export async function removeItem(id) {
+  requireAuth();
   const item = groceryItemsMap.get(id);
   if (!item) return;
   groceryItemsMap.delete(id);
@@ -1592,6 +1461,7 @@ export async function removeItem(id) {
  * @returns {Promise<void>} Resolves when the line is back in the list.
  */
 export async function restoreGroceryItem(item) {
+  requireAuth();
   if (!item || !item.id) return;
   groceryItemsMap.set(item.id, { ...item });
   commit('groceryItems', groceryItemsMap);
@@ -1604,6 +1474,7 @@ export async function restoreGroceryItem(item) {
  * @returns {Promise<void>} Resolves when the list is cleared.
  */
 export async function clearAllItems(listId) {
+  requireAuth();
   /** @type {GroceryItem[]} */
   const removed = [];
   for (const [id, item] of groceryItemsMap) {
@@ -1625,6 +1496,7 @@ export async function clearAllItems(listId) {
  * @returns {Promise<string>} The grocery item UUID.
  */
 export async function addEssentialItemToGrocery(listId, item) {
+  requireAuth();
   return addGroceryItem(
     listId,
     item.id,
@@ -1644,6 +1516,7 @@ export async function addEssentialItemToGrocery(listId, item) {
  * @returns {Promise<void>} Resolves when the lines are updated.
  */
 export async function removeItemsByRecipeId(recipeId) {
+  requireAuth();
   /** @type {{ previous: GroceryItem, next: GroceryItem }[]} */
   const changed = [];
   /** @type {GroceryItem[]} */
@@ -1679,6 +1552,7 @@ export async function removeItemsByRecipeId(recipeId) {
  * @returns {Promise<void>} Resolves when recipe lines are removed.
  */
 export async function removeAllRecipeItems() {
+  requireAuth();
   /** @type {GroceryItem[]} */
   const removed = [];
   for (const [id, item] of groceryItemsMap) {
@@ -1702,6 +1576,7 @@ export async function removeAllRecipeItems() {
  * @returns {Promise<GroceryList>} The new active list.
  */
 export async function archiveActiveList() {
+  requireAuth();
   const current = await getOrCreateActiveList();
   const previous = groceryListsMap.get(current.id);
   if (previous) {
@@ -1753,6 +1628,7 @@ export async function getAllMealPlans() {
  * @returns {Promise<string>} The new meal plan entry UUID.
  */
 export async function addRecipeToMealPlan(recipeId, servingsTarget) {
+  requireAuth();
   const id = crypto.randomUUID();
   /** @type {MealPlan} */
   const plan = {
@@ -1783,6 +1659,7 @@ export async function addRecipeToMealPlan(recipeId, servingsTarget) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function markAsCooked(id) {
+  requireAuth();
   const plan = mealPlansMap.get(id);
   if (!plan) return;
   /** @type {MealPlan} */
@@ -1798,6 +1675,7 @@ export async function markAsCooked(id) {
  * @returns {Promise<void>} Resolves when the entry is removed.
  */
 export async function removeMealPlanEntry(id) {
+  requireAuth();
   const plan = mealPlansMap.get(id);
   if (!plan) return;
   mealPlansMap.delete(id);
@@ -1828,6 +1706,7 @@ export async function getMealPlansWithRecipes() {
  * @returns {Promise<string>} The new meal plan entry UUID.
  */
 export async function addMealPlan(recipeId, servingsTarget) {
+  requireAuth();
   const recipe = recipesMap.get(recipeId);
   const servings = servingsTarget || recipe?.servingsBase || 4;
   return addRecipeToMealPlan(recipeId, servings);
@@ -1839,6 +1718,7 @@ export async function addMealPlan(recipeId, servingsTarget) {
  * @returns {Promise<void>} Resolves when the entry is removed.
  */
 export async function removeMealPlan(id) {
+  requireAuth();
   await removeMealPlanEntry(id);
 }
 
@@ -1851,6 +1731,7 @@ export async function removeMealPlan(id) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function toggleMealPlanCooked(id, isCooked) {
+  requireAuth();
   const plan = mealPlansMap.get(id);
   if (!plan) return;
   /** @type {MealPlan} */
@@ -1867,6 +1748,7 @@ export async function toggleMealPlanCooked(id, isCooked) {
  * @returns {Promise<void>} Resolves when the change is saved.
  */
 export async function updateServingsTarget(id, servings) {
+  requireAuth();
   const plan = mealPlansMap.get(id);
   if (!plan) return;
   /** @type {MealPlan} */
@@ -1881,6 +1763,7 @@ export async function updateServingsTarget(id, servings) {
  * @returns {Promise<void>} Resolves when the plan is cleared.
  */
 export async function clearAllMealPlans() {
+  requireAuth();
   const removed = valuesOf(mealPlansMap);
   mealPlansMap.clear();
   commit('mealPlans', mealPlansMap);
@@ -1895,7 +1778,8 @@ export async function clearAllMealPlans() {
 
 /**
  * Dispatch the 'auth-changed' DOM event.
- * Business Logic: Settings and sheets re-render when the login state changes.
+ * Business Logic: The auth gate, the router and Settings re-render when the
+ * login state changes.
  * @returns {void}
  */
 function dispatchAuthChange() {
@@ -1937,9 +1821,8 @@ export function isLoggedIn() {
 /**
  * Log in with email and password.
  * Business Logic: PocketBase keeps one shared family account; a successful
- * login restores access to the cached family data immediately and starts the
- * sync loop in the background so the login sheet closes without waiting for
- * the first download.
+ * login starts the sync loop in the background so the auth screen can close
+ * without waiting for the first download.
  * @param {string} email - Account email.
  * @param {string} password - Account password.
  * @returns {Promise<User>} The authenticated user.
@@ -1956,7 +1839,7 @@ export async function login(email, password) {
 /**
  * Create a new account and log in automatically.
  * Business Logic: Extracts PocketBase's per-field validation message so the
- * sheet can show a useful error, then dispatches 'auth-changed'.
+ * auth screen can show a useful error, then dispatches 'auth-changed'.
  * @param {string} name - Display name.
  * @param {string} email - Account email.
  * @param {string} password - Account password.
@@ -2000,7 +1883,6 @@ export function logout() {
   clearAllCaches();
   groceryCache.listId = null;
   groceryCache.items = [];
-  markInitialized();
   for (const collection of COLLECTION_NAMES) notify(collection);
   dispatchAuthChange();
 }
@@ -2210,47 +2092,11 @@ function toLocalRecord(spec, remote) {
 }
 
 /**
- * Publish the records that were created before logging in.
- * Business Logic: A guest builds a catalogue while logged out; on the first
- * login to an empty family account those records become the shared starting
- * point instead of being wiped by the first download.
- * @param {SyncCollectionSpec} spec - Collection being downloaded.
- * @returns {Promise<boolean>} True when at least one record was uploaded.
- */
-async function uploadLocalOnlyRecords(spec) {
-  const localOnly = valuesOf(spec.map).filter((record) => !record.owner);
-  if (localOnly.length === 0) return false;
-
-  const pb = pbClient();
-  const owner = getOwner();
-  let uploaded = 0;
-  for (const record of localOnly) {
-    const owned = /** @type {BaseRecord} */ ({ ...record, owner });
-    try {
-      await pb
-        .collection(spec.remote)
-        .create({ id: owned.id, owner, ...buildRemoteBody(spec, owned) }, { requestKey: null });
-      spec.map.set(owned.id, owned);
-      uploaded++;
-    } catch (err) {
-      console.warn(`[Sync] Could not upload local ${spec.remote} record ${owned.id}:`, err);
-    }
-  }
-
-  if (uploaded > 0) {
-    persistCache(spec.local, spec.map);
-    notify(spec.local);
-  }
-  return uploaded > 0;
-}
-
-/**
  * Download one collection and replace the local copy with the server state.
  * Business Logic: Sync never merges per record — the server list is the truth —
  * but a failed or cancelled download leaves the cached data untouched so the
- * shopper keeps a usable list. When the server collection is still empty the
- * records created before logging in are uploaded instead (see
- * uploadLocalOnlyRecords).
+ * shopper keeps a usable list. An empty server collection therefore empties the
+ * local copy too: a brand-new account stays empty until data is added to it.
  * @param {SyncCollectionSpec} spec - Collection to download.
  * @returns {Promise<boolean>} True when the local copy now mirrors the server.
  */
@@ -2266,8 +2112,6 @@ async function downloadCollection(spec) {
     console.warn(`[Sync] Download of ${spec.remote} failed:`, err);
     return false;
   }
-
-  if (records.length === 0 && (await uploadLocalOnlyRecords(spec))) return true;
 
   /** @type {Map<string, BaseRecord>} */
   const next = new Map();
@@ -2505,8 +2349,8 @@ function getErrorStatus(err) {
 /**
  * Create or patch one record on PocketBase.
  * Business Logic: A record that exists locally but not on the server (created
- * offline, restored by undo, or seeded before the first login) answers 404 to a
- * patch, so the write falls back to a create that reuses the same client id.
+ * offline, or restored by undo) answers 404 to a patch, so the write falls back
+ * to a create that reuses the same client id.
  * @param {SyncCollectionSpec} spec - Target collection.
  * @param {BaseRecord} record - Local record to store.
  * @returns {Promise<void>} Resolves when the server holds the record.
@@ -2800,32 +2644,6 @@ function clearMemoryCollections() {
   categoryCache.byName.clear();
   recipeCategoryCache.byId.clear();
   recipeCategoryCache.byName.clear();
-}
-
-/**
- * Mark the one-time import/seed step as complete.
- * Business Logic: Prevents re-importing old IndexedDB data after a reset or
- * logout, while still allowing an explicit backup restore later.
- * @returns {void}
- */
-function markInitialized() {
-  try {
-    localStorage.setItem(INITIALIZED_KEY, '1');
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-/**
- * Check whether the one-time import/seed step has already run.
- * @returns {boolean} True when the store has been initialised before.
- */
-function isInitialized() {
-  try {
-    return localStorage.getItem(INITIALIZED_KEY) === '1';
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -3325,64 +3143,47 @@ async function importFromDexie() {
 
 /**
  * Initialise the store on app boot.
- * Business Logic: First run imports the legacy IndexedDB data once; if that is
- * empty the default categories and catalogue are seeded. Later boots trust the
- * localStorage cache (even when empty after a reset) and only rebuild caches.
+ * Business Logic: The cached collections were already loaded synchronously when
+ * this module was evaluated, so boot only has to rebuild the lookup caches used
+ * for rendering. No legacy data is imported and no defaults are seeded: an empty
+ * account stays empty and the server remains the only source of data.
  * @returns {Promise<void>} Resolves when the store is ready.
  */
 export async function initStore() {
-  if (isInitialized()) {
-    await refreshCategoryCache();
-    await refreshRecipeCategoryCache();
-    return;
-  }
-
-  const imported = await importFromDexie();
-  if (imported === 0) {
-    await seedCategories();
-    await seedRecipeCategories();
-    await seedItems();
-  } else {
-    await refreshCategoryCache();
-    await refreshRecipeCategoryCache();
-  }
-  markInitialized();
-  for (const collection of COLLECTION_NAMES) notify(collection);
+  await refreshCategoryCache();
+  await refreshRecipeCategoryCache();
 }
 
 /**
  * Restore all data from the untouched IndexedDB backup.
- * Business Logic: Explicit recovery path for users who want their pre-upgrade
- * data back; replaces the Maps and cache without rewriting Dexie itself.
+ * Business Logic: Explicit recovery path for a logged-in user who wants their
+ * pre-upgrade data back; replaces the Maps and cache without rewriting Dexie
+ * itself. Requires a session because restored records must belong to the family.
  * @returns {Promise<number>} Number of records restored.
  */
 export async function restoreFromDexieBackup() {
+  requireAuth();
   clearMemoryCollections();
   const count = await importFromDexie();
   await refreshCategoryCache();
   await refreshRecipeCategoryCache();
-  markInitialized();
   for (const collection of COLLECTION_NAMES) notify(collection);
   return count;
 }
 
 /**
- * Reset all collections to the default seeded state.
- * Business Logic: Settings "Reset to defaults" removes this device's data and
- * restores the default categories and item catalogue. On a synced family
- * account the server stays the source of truth: sync is stopped while the local
- * copy is rebuilt and restarted afterwards, so the family's records come back
- * on the next download (and on an empty server the fresh defaults are uploaded).
- * @returns {Promise<void>} Resolves when defaults are restored.
+ * Wipe this device's copy of the family data.
+ * Business Logic: Settings "Reset to defaults" removes the cached collections and
+ * stops sync while doing so. The server stays the source of truth: sync is
+ * restarted afterwards, so a populated family account gets its data back on the
+ * next download and an empty account stays empty (nothing is seeded).
+ * @returns {Promise<void>} Resolves when the local data is cleared.
  */
 export async function resetAllData() {
+  requireAuth();
   stopSync();
   clearMemoryCollections();
   clearAllCaches();
-  markInitialized();
-  await seedCategories();
-  await seedRecipeCategories();
-  await seedItems();
   for (const collection of COLLECTION_NAMES) notify(collection);
   void startSync();
 }

@@ -1,17 +1,18 @@
 // @ts-check
 /**
  * Application entry point for List&GO PWA.
- * Business Logic: Initialises the unified store (synchronous localStorage cache,
- * one-time non-destructive Dexie import and default seeding), restores any
- * stored PocketBase session, registers the router and wires the Service Worker.
- * The store is now the only module that talks to storage and PocketBase.
+ * Business Logic: Initialises the unified store (synchronous localStorage cache
+ * only — no import or seeding), restores any stored PocketBase session, gates
+ * the app behind the blocking auth screen while logged out, registers the router
+ * and wires the Service Worker. The store is the only module that talks to
+ * storage and PocketBase.
  * @module
  */
 
 import { initRouter } from './router.js';
 import { initOverlayManager } from './overlay-manager.js';
 import { STRINGS } from './strings/i18n.js';
-import { initStore, tryAutoRefresh } from './store.js';
+import { initStore, tryAutoRefresh, isLoggedIn } from './store.js';
 
 // Import all Web Components so their customElements.define() calls execute.
 // The router creates these elements by tag name, so they must be registered.
@@ -25,8 +26,7 @@ import './components/items-library.js';
 import './components/meal-planner.js';
 import './components/recipe-library.js';
 import './components/settings-panel.js';
-import './components/login-sheet.js';
-import './components/create-account-sheet.js';
+import './components/auth-screen.js';
 import './components/toggle-switch.js';
 import './components/quantity-stepper.js';
 import './components/search-autocomplete.js';
@@ -81,6 +81,29 @@ function updatePageTitle() {
 }
 
 /**
+ * Show or hide the blocking auth screen based on the current session.
+ * Business Logic: Logged-out visitors only see the login / create-account form;
+ * the whole app shell is made inert so no page, tab or drawer can be reached.
+ * A still-valid cached token skips the gate, keeping offline data usable.
+ * @returns {void}
+ */
+function updateAuthGate() {
+  const screen = /** @type {{ show?: (mode?: 'login' | 'create') => void, hide?: () => void } | null} */ (
+    /** @type {unknown} */ (document.querySelector('auth-screen'))
+  );
+  const shell = document.querySelector('.app-shell');
+  if (!screen || !shell) return;
+
+  if (isLoggedIn()) {
+    if (typeof screen.hide === 'function') screen.hide();
+    shell.removeAttribute('inert');
+  } else {
+    if (typeof screen.show === 'function') screen.show('login');
+    shell.setAttribute('inert', '');
+  }
+}
+
+/**
  * Main app initialization.
  * @returns {Promise<void>} Resolves when boot wiring is complete.
  */
@@ -108,6 +131,10 @@ async function initApp() {
     updatePageTitle();
     updateNavLabels();
   });
+
+  // Gate the app: show the login screen while logged out, react to login/logout
+  updateAuthGate();
+  document.addEventListener('auth-changed', updateAuthGate);
 
   // Start the SPA router
   initRouter();

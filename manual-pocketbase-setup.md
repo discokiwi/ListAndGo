@@ -40,7 +40,7 @@ curl -s http://<host>:8090/api/health
 
 ## 2. The 8 collections the app expects
 
-Create them in this order. The links between records are plain text ids, so the order is only for your own sanity:
+Create them in this order. The links between records are plain text ids, so the order is only for your own sanity — the single exception is `owner`, which is a Relation to the built-in `users` collection:
 
 | # | Collection | Purpose | Fields (excl. `id`) |
 |---|---|---|---|
@@ -56,9 +56,9 @@ Create them in this order. The links between records are plain text ids, so the 
 Conventions used by `js/store.js`:
 
 - **`id`** — a UUID v4 generated client-side with `crypto.randomUUID()` (36 characters incl. hyphens). PocketBase's default `id` field is 15 characters, so it must be resized (§3.2).
-- **`owner`** — the PocketBase user id of the logged-in account, stored as **Text** (not a relation). It is `''` only for records created while logged out; those are local-only.
+- **`owner`** — the PocketBase user id of the logged-in account, stored as a single **Relation** to the built-in `users` collection (Max select 1, required, cascade delete off — see §4). On the wire it is still the plain user id string (`"USER_ID"`, or `""` when unset), so the app reads it exactly as it did when the field was Text. It is `''` only for records created while logged out; those are local-only.
 - **No `updatedAt` field.** The app no longer writes a last-change timestamp. PocketBase's own `updated` system field records server-side change time and is ignored by the app. Where a timestamp matters for UX it is a dedicated field (`recipes.usedAt`, `grocery_items.checkChangeAt`, `grocery_lists.createdAt`).
-- **References are plain Text ids, not Relations.** The app joins, sorts and cascades in memory, and sometimes writes placeholder ids such as `uncategorized`. Do not convert `categoryId`, `recipeCategoryId`, `itemId`, `listId` or `recipeId` to relation fields.
+- **References are plain Text ids, not Relations** — the only exception is `owner` (Relation → `users`, §4). The app joins, sorts and cascades in memory, and sometimes writes placeholder ids such as `uncategorized`. Do not convert `categoryId`, `recipeCategoryId`, `itemId`, `listId` or `recipeId` to relation fields.
 - **`sourceRecipeIds` is JSON stored in a Text field** (e.g. `["uuid"]`), not a PocketBase JSON field — the app runs `JSON.parse()` on the returned string.
 
 > Sync is wired up: `js/store.js` mirrors all eight collections to PocketBase (download on login/reconnect/foreground, optimistic writes with rollback, realtime subscriptions, offline check-off queue). See §10 for the exact behaviour, what the app reads and writes, and how to verify it.
@@ -96,6 +96,8 @@ Leave the autogenerate pattern at its default; the app always sends its own `id`
 - Every family device logs in with the same shared family account, so `owner` equals that user's id and all devices see the same records.
 - The update rule blocks changing `owner`, so a record can never move to another account.
 - In the Dashboard an **empty** rule means public access and a **locked** rule means superuser-only — do not use either here.
+- This is PocketBase's documented single-relation ownership pattern: with `owner` as a single Relation to `users` the field resolves to the related id string, so the four rules above work unchanged.
+- Because `owner` is a Relation, PocketBase validates on save that the id exists in `users` (§7). The app always sends the logged-in user's own id on create and never sends `owner` on update, so both cases pass.
 
 ---
 
@@ -103,13 +105,28 @@ Leave the autogenerate pattern at its default; the app always sends its own `id`
 
 Rules for every collection in this section: the standard set from §3.3.
 
+**`owner` is the only Relation field in the schema.** In all eight collections it points to the built-in `users` collection:
+
+| Option | Value |
+|---|---|
+| Collection | `users` |
+| Max select | `1` — a multi-relation returns an array, which the app does not expect (§7) |
+| Required | yes |
+| Cascade delete | **off** — deleting the family user must not wipe the family's data (§5) |
+
+On the wire the field is still the plain user id string (`"USER_ID"`, or `""` when unset), so the app reads it exactly as it did when the field was Text. PocketBase additionally validates on save that the id exists in `users` (§7).
+
+Every other reference column (`categoryId`, `recipeCategoryId`, `itemId`, `listId`, `recipeId`) stays **Text** — see §2.
+
+**Indexes:** the SQL below lists the indexes the app's queries benefit from, including one on `owner`. Check the collection's **Indexes** tab first: if an index covering `owner` is already listed there (PocketBase may add one with the relation field), skip the `idx_*_owner` statement — the query only needs one index on `owner`.
+
 ### 4.1 `categories`
 
 Store aisles / product groups. The first app run seeds 11 defaults when the collection is empty.
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `name` | Text | yes | Max 255 | e.g. `Groenten & Fruit` |
 | `color` | Text | no | Max 15 | Hex colour, e.g. `#2D6A4F` |
 | `sortOrder` | Number | no | Min 0, integer | Position on the store walk; lists sort by this, then by name |
@@ -126,7 +143,7 @@ Meal-type labels (Pasta, Salad, Soup, …). The first app run seeds 12 defaults 
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `name` | Text | yes | Max 255 | Display name |
 
 **Indexes:**
@@ -141,7 +158,7 @@ Master catalogue of products and ingredients. The first app run seeds a default 
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `name` | Text | yes | Max 255 | Display name |
 | `categoryId` | Text | no | Max 64 | Category UUID (may also be `''` or `uncategorized`) |
 | `unit` | Text | no | Max 64 | **Free text** unit, e.g. `stuks`, `kg`, `gram`, `liter` — not a foreign key (renamed from `unitId`) |
@@ -160,7 +177,7 @@ CREATE INDEX `idx_items_library_category` ON `items_library` (`categoryId`)
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `title` | Text | yes | Max 255 | Recipe title |
 | `recipeCategoryId` | Text | no | Max 64 | Recipe category UUID; the app falls back to `uncategorized` |
 | `prepTime` | Number | no | Min 0 | Minutes |
@@ -183,7 +200,7 @@ Recipe → item lines. Quantity is per `servingsBase` persons.
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `recipeId` | Text | yes | Max 64 | FK to `recipes.id` |
 | `itemId` | Text | yes | Max 64 | FK to `items_library.id` |
 | `quantity` | Number | no | Min 0 | Per base servings, fallback `1` |
@@ -197,7 +214,7 @@ CREATE INDEX `idx_recipe_ingredients_recipe` ON `recipe_ingredients` (`recipeId`
 CREATE INDEX `idx_recipe_ingredients_item` ON `recipe_ingredients` (`itemId`)
 ```
 
-> Cascades are handled in the app (`deleteItem` removes the item's ingredient lines, `deleteRecipe` removes the recipe's lines), so no relation/cascade fields are needed.
+> Cascades are handled in the app (`deleteItem` removes the item's ingredient lines, `deleteRecipe` removes the recipe's lines), so the reference columns (`recipeId`, `itemId`) stay plain Text with no relation/cascade options — `owner` is the only Relation on this collection (§4).
 
 ### 4.6 `grocery_lists`
 
@@ -205,7 +222,7 @@ Named shopping lists. Only one list is active at a time; archiving sets `isActiv
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `name` | Text | yes | Max 255 | e.g. `Weekly Shop` |
 | `isActive` | Bool | no | — | The list the quick-add actions write to |
 | `isArchived` | Bool | no | — | Past, read-only lists stay on the server |
@@ -223,7 +240,7 @@ Shopping list lines. Name and category are denormalised so the list renders offl
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `listId` | Text | yes | Max 64 | FK to `grocery_lists.id` |
 | `itemId` | Text | yes | Max 64 | FK to `items_library.id` |
 | `name` | Text | no | Max 255 | Denormalised display name |
@@ -250,7 +267,7 @@ One record per planned recipe. A recipe can be planned more than once, and the p
 
 | Name | Type | Required | Options | Notes |
 |---|---|---|---|---|
-| `owner` | Text | yes | Max 64 | PocketBase user id |
+| `owner` | Relation → `users` | yes | Max select 1, cascade delete off | PocketBase user id |
 | `recipeId` | Text | yes | Max 64 | FK to `recipes.id` |
 | `servingsTarget` | Number | no | Min 0 | Overrides `servingsBase`, fallback `4` |
 | `isCooked` | Bool | no | — | Cooked meals stay visible, greyed out |
@@ -283,6 +300,10 @@ The app authenticates through `pb.collection('users').authWithPassword(email, pa
    - Leave the **Create rule** as an empty string (public) so the **Create account** sheet in the app works, then log in with the new account.
    - Lock the Create rule again once the family account exists — signup is then closed again.
 
+> **Keep Cascade delete OFF on every collection's `owner` relation (§4).** With `owner` pointing at `users`, cascade delete would make deleting the family user record wipe all 8 collections.
+>
+> **A recreated account gets a new id.** `owner` stores the user id. If the family user is deleted and created again, existing records still point at the old id: the API rules no longer match them, so the app downloads an empty list and replaces its cache. Backfill `owner` with the new id before any device syncs (§9).
+
 ---
 
 ## 6. Verify the setup
@@ -291,6 +312,7 @@ The app authenticates through `pb.collection('users').authWithPassword(email, pa
 
 - Collections list shows the 8 base collections from §2 plus `users`; the old `workspaces`, `units`, `workspace_members` and `store_layouts` are gone.
 - Each base collection: `id` has Max length 64 with hyphens allowed in the pattern; the fields match §4; the API rules match §3.3; the indexes listed are present.
+- Every base collection's `owner` is a **Relation** to `users` with Collection = `users`, Max select `1`, Required = yes and Cascade delete = **off**.
 - No collection has an `updatedAt` field, and `meal_plans` has no `date` field.
 - `items_library` and `recipe_ingredients` have a `unit` field (not `unitId`).
 - `grocery_items` has `qty` as **Text**, a `checkChangeAt` Text field, no `unit` field, and the unique index on (`listId`, `itemId`).
@@ -332,7 +354,7 @@ curl -s -X DELETE "$HOST/api/collections/grocery_lists/records/11111111-1111-411
 
 Expected: step 2 prints `200` for all eight collections; step 3 returns the created record with the UUID `id`; step 4 returns `204`.
 
-A logged-in app performs the same calls: it downloads each of the eight collections with `getFullList({ batch: 500 })`, patches records with `update()`, creates them with `create({ id, owner, ... })` and deletes them with `delete()`. If any of these report `403` or `400`, re-check §3.2, §3.3 and §4.
+A logged-in app performs the same calls: it downloads each of the eight collections with `getFullList({ batch: 500 })`, patches records with `update()`, creates them with `create({ id, owner, ... })` and deletes them with `delete()`. If any of these report `403` or `400`, re-check §3.2, §3.3 and §4. Step 3's `owner` is the logged-in user's id, which is also the record the Relation validates against — a `400` mentioning `owner` means the relation target or the user id is wrong (§7).
 
 ---
 
@@ -351,6 +373,10 @@ A logged-in app performs the same calls: it downloads each of the eight collecti
 | Recipe ingredients show "Unknown Item" or recipe links vanish after sync | `sourceRecipeIds` was created as a **JSON** field, or `categoryId` / `recipeCategoryId` / `unit` as relations. The app expects Text with `JSON.parse()`-able strings. |
 | Deleting an item or recipe leaves rows behind on the server | Expected: cascades are done in the app, not on the server. Do not add relation fields for this. |
 | Items grouped under "Other" after deleting a category | Expected: the app keeps `categoryId` and falls back to the neutral "Other" group and colour. |
+| `400` `validation_missing_rel_records` "Failed to find all relation records with the provided ids" | `owner` points at a user id that no longer exists (family user deleted and recreated) or the Relation's target collection is not `users`. Backfill the current user id (§9). |
+| `400` `validation_required` on `owner` | A create was sent without an owner. The app only sends `owner` while logged in — log in again and retry. |
+| The app shows an empty list after converting `owner` to a Relation | Deleting and recreating the field left existing rows with an empty `owner`, so `owner = @request.auth.id` hides them. Backfill `owner` (§9) **before** opening the app on any device — a download replaces the cached list. |
+| `owner` comes back as an array (`["USER_ID"]`) in API responses | The field's Max select is `2` or more. Set it to `1`: the app expects a single relation (a plain id string) and otherwise treats `owner` as empty. |
 
 ---
 
@@ -377,6 +403,7 @@ Only needed when a server was already built from an older version of this guide.
 
 | Collection | Action |
 |---|---|
+| all 8 collections | Change `owner` from Text to a single **Relation** → `users` (Max select 1, required, cascade delete off) — see the notes below |
 | `store_layouts` | **Delete the collection** — store layouts were removed; category order lives on `categories.sortOrder` |
 | `categories`, `recipe_categories` | Remove the `updatedAt` field |
 | `items_library` | Rename `unitId` → `unit` (type stays Text); remove `updatedAt` |
@@ -391,7 +418,9 @@ Notes:
 - Existing `grocery_items` rows keep their numeric value after `qty` becomes Text, so a row that used to be `qty = 300, unit = "gram"` reads `300` until the next contribution is appended by the app (`300 + 1 tbsp`). Edit the text by hand if you want `300 gram` straight away.
 - Existing `meal_plans` rows simply become part of the unscheduled queue; nothing is lost by dropping `date`.
 - Clients that still have the previous app version cached in localStorage migrate their own records once on next boot (see `migrateCachedCollections()` in `js/store.js`), so no server-side data rewrite is required.
-- The API rules (§3.3) do not change.
+- **`owner` (all eight collections) is a Relation to `users`.** PocketBase cannot change an existing field's type, so the field is deleted and recreated as a Relation. Recreating it leaves every existing row with an empty `owner`, and rows without an owner are invisible under `owner = @request.auth.id`, so the next app download would replace the device cache with an empty list. Backfill before any device syncs again: keep the apps closed, stop PocketBase and run `UPDATE <collection> SET owner = '<USER_ID>';` on `pb_data/data.db` for each of the 8 tables — or, with PocketBase running, PATCH each record as a superuser via `/api/collections/<collection>/records/<id>` with `{"owner": "<USER_ID>"}`. The records then reappear for the shared account.
+- Keep **Cascade delete off** on `owner`, otherwise deleting the family `users` record deletes every record in all 8 collections.
+- The API rules (§3.3) do not change, and the app needs no change: a single relation is still returned as the plain user id string.
 
 ---
 
@@ -416,12 +445,12 @@ Implemented in `js/store.js` (single data layer: in-memory `Map`s mirrored to lo
 - `getFullList({ batch: 500, requestKey: null })` per collection, in dependency order (`categories` → `recipe_categories` → `items_library` → `recipes` → `recipe_ingredients` → `grocery_lists` → `meal_plans` → `grocery_items`).
 - The downloaded records **replace** the local collection. Only the fields listed in §4 are kept; PocketBase system fields (`collectionId`, `created`, `updated`, …) are dropped.
 - A failed or cancelled download (`requestKey: null` disables the SDK's auto-cancellation) leaves the cached data untouched, so the grocery list keeps working offline.
-- **First login on an empty server:** local records whose `owner` is `''` (seeded or created while logged out) are uploaded with the logged-in user's id before any replace, so a guest-built catalogue becomes the family's starting point.
+- **First login on an empty server:** local records whose `owner` is `''` (seeded or created while logged out) are uploaded with the logged-in user's id before any replace, so a guest-built catalogue becomes the family's starting point. That id belongs to the authenticated `users` record, which is exactly what the `owner` Relation validates against.
 
 ### 10.3 Writes
 
 - Every mutation writes locally first (instant UI), then mirrors to PocketBase: `update(id, body)` — falling back to `create({ id, owner, ...body })` when the patch answers `404` (record created offline, restored by undo, or seeded before the first login) — or `delete(id)` (a `404` counts as success).
-- The body is rebuilt from the declared field list, so it never contains `owner` and always satisfies the Update rule (`@request.body.owner:isset = false`).
+- The body is rebuilt from the declared field list, so it never contains `owner` and always satisfies the Update rule (`@request.body.owner:isset = false`). The create fallback sends `owner` = the logged-in user id — the id must exist in `users`, otherwise PocketBase rejects the save with `400 validation_missing_rel_records`.
 - Writes send `{ requestKey: null }`, so two quick edits on the same record are never auto-cancelled by the SDK.
 - **Failure = rollback:** if the server refuses the write (or the device is offline) the previous record is put back, the UI re-renders, and the `sync-failed` snackbar shows "Not saved". No write is retried in the background — only check-offs are queued (see 10.4).
 

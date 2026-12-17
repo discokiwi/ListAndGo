@@ -59,7 +59,6 @@ const STRINGS_NL = {
       welcome: "Welkom bij List&GO",
       subtitle: "Log in om je keuken te synchroniseren tussen apparaten.",
       createAccount: "ACCOUNT MAKEN",
-      login: "INLOGGEN",
     },
     loginSheet: {
       title: "Inloggen",

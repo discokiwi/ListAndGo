@@ -8,7 +8,7 @@
  * Bumps CACHE_VERSION to invalidate old caches on deploy.
  */
 
-const CACHE_VERSION = 'listandgo-shell-v6';
+const CACHE_VERSION = 'listandgo-shell-v7';
 const ASSETS = [
   // ---- Root ----
   '/',
@@ -53,15 +53,14 @@ const ASSETS = [
   // ---- JS Components ----
   '/js/components/app-nav.js',
   '/js/components/app-snackbar.js',
+  '/js/components/auth-screen.js',
   '/js/components/confirm-dialog.js',
   '/js/components/content-dialog.js',
-  '/js/components/create-account-sheet.js',
   '/js/components/grocery-list.js',
   '/js/components/grocery-row.js',
   '/js/components/ingredient-picker.js',
   '/js/components/item-editor.js',
   '/js/components/items-library.js',
-  '/js/components/login-sheet.js',
   '/js/components/meal-planner.js',
   '/js/components/quantity-stepper.js',
   '/js/components/recipe-detail.js',

@@ -2,7 +2,7 @@
 
 > **Status note (schema v3 — current):** the data model below is the original design sketch and is partly out of date. The authoritative schema is `manual-pocketbase-setup.md` §4. Deltas in the code today:
 > - `js/store.js` is the single data layer: in-memory Maps mirrored to localStorage; Dexie (`js/db.js`) is only a read-only legacy backup that is imported once.
-> - Records carry only `id` and `owner` — no `updatedAt`, `isSynced` or `family_id`.
+> - Records carry only `id` and `owner` — no `updatedAt`, `isSynced` or `family_id`. `owner` is a single Relation to the `users` collection (id string on the wire); every other reference (`categoryId`, `recipeCategoryId`, `itemId`, `listId`, `recipeId`) stays a plain Text id.
 > - `store_layouts` no longer exists; category order is `categories.sortOrder`.
 > - `meal_plans` has no `date`; the planner is an unscheduled queue of recipes in the order they were added.
 > - `recipes.usedAt` records the last "Add to Plan" and drives the Recent filter.

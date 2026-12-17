@@ -20,12 +20,10 @@ manifest.webmanifest
 
 
 css/base.css
-css/components/auth-sheets.css
+
 css/components/badge.css
 css/components/bottom-sheet.css
 css/components/category-section.css
-css/components/confirm-dialog.css
-css/components/content-dialog.css
 css/components/fab.css
 css/components/grocery-row.css
 css/components/inputs.css
@@ -41,23 +39,20 @@ css/components/recipe-editor.css
 
 css/components/snackbar.css
 css/components/top-bar.css
-css/layout.css
-css/variables.css
 
 
 
 
 js/components/app-nav.js
 js/components/app-snackbar.js
-js/components/confirm-dialog.js
-js/components/content-dialog.js
-js/components/create-account-sheet.js
+
+
 js/components/grocery-list.js
 js/components/grocery-row.js
 js/components/ingredient-picker.js
 js/components/item-editor.js
 js/components/items-library.js
-js/components/login-sheet.js
+
 js/components/meal-planner.js
 js/components/quantity-stepper.js
 js/components/recipe-detail.js

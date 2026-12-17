@@ -323,16 +323,6 @@ export class SettingsDrawer extends HTMLElement {
         this.#renderSyncStatus();
       });
 
-      // Listen for open-login and open-create-account events (from auth sheet switching)
-      document.addEventListener('open-login', () => {
-        const loginSheet = /** @type {any} */ (document.querySelector('login-sheet'));
-        if (loginSheet && typeof loginSheet.open === 'function') loginSheet.open();
-      });
-      document.addEventListener('open-create-account', () => {
-        const createSheet = /** @type {any} */ (document.querySelector('create-account-sheet'));
-        if (createSheet && typeof createSheet.open === 'function') createSheet.open();
-      });
-
       // Listen for language changes to re-render
       document.addEventListener('language-changed', () => {
         this.innerHTML = '';
@@ -371,8 +361,9 @@ export class SettingsDrawer extends HTMLElement {
   /**
    * Render the account tab panel based on authentication state.
    * Business Logic: If logged in, shows the user's profile, family, and data sync sections.
-   * If logged out, shows a guest card with "Create Account" and "Log In" buttons,
-   * with disabled Family & Household and Data & Sync sections behind it.
+   * If logged out, shows a guest card with a "Create Account" action (logging in
+   * happens on the blocking auth screen), with disabled Family & Household and
+   * Data & Sync sections behind it.
    * @returns {void}
    */
   #renderAccountTab() {
@@ -467,9 +458,11 @@ export class SettingsDrawer extends HTMLElement {
         </section>
       `;
 
-      // Wire logout button
+      // Wire logout button: close the drawer too, because the blocking auth
+      // screen takes over the viewport once the session ends.
       this.querySelector('#logout-btn')?.addEventListener('click', () => {
         logout();
+        this.close();
       });
 
       // Wire reset button
@@ -488,7 +481,6 @@ export class SettingsDrawer extends HTMLElement {
               <p class="auth-guest-card__subtitle">${STRINGS.auth.loggedOut.subtitle}</p>
               <div class="auth-guest-card__actions">
                 <button class="auth-guest-btn--primary" id="guest-create-account-btn">${STRINGS.auth.loggedOut.createAccount}</button>
-                <button class="auth-guest-btn--outline" id="guest-login-btn">${STRINGS.auth.loggedOut.login}</button>
               </div>
             </div>
           </div>
@@ -542,15 +534,10 @@ export class SettingsDrawer extends HTMLElement {
         </section>
       `;
 
-      // Wire guest buttons to open auth sheets
+      // Guest card "Create Account" opens the blocking auth screen in create mode
       this.querySelector('#guest-create-account-btn')?.addEventListener('click', () => {
-        const createSheet = /** @type {any} */ (document.querySelector('create-account-sheet'));
-        if (createSheet && typeof createSheet.open === 'function') createSheet.open();
-      });
-
-      this.querySelector('#guest-login-btn')?.addEventListener('click', () => {
-        const loginSheet = /** @type {any} */ (document.querySelector('login-sheet'));
-        if (loginSheet && typeof loginSheet.open === 'function') loginSheet.open();
+        const authScreen = /** @type {any} */ (document.querySelector('auth-screen'));
+        if (authScreen && typeof authScreen.show === 'function') authScreen.show('create');
       });
 
       // Wire reset button
